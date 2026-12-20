@@ -436,6 +436,9 @@
         inset: 0;
         pointer-events: none;
         z-index: 2147483647;
+        font-family: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
       }
 
       .dc-shield {
@@ -1892,6 +1895,7 @@
 
       * {
         box-sizing: border-box;
+        font-family: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
       }
 
       [hidden] {
@@ -1946,9 +1950,12 @@
           0 4px 16px rgba(0, 0, 0, 0.1),
           0 0 0 0.5px rgba(0, 0, 0, 0.12);
         color: var(--text);
+        font-family: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
         font-size: 12.5px;
         line-height: 1.42;
         letter-spacing: -0.006em;
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
         pointer-events: auto;
         z-index: 2147483647;
         transform-origin: top right;
