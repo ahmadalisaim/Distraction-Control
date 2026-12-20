@@ -1,0 +1,96 @@
+// Distraction Control — Background Service Worker (Manifest V3)
+
+const BADGE_COLOR = "#0A84FF";
+
+function isInjectableUrl(url) {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return false;
+    }
+    const host = parsed.hostname;
+    if (host === "chromewebstore.google.com" || host === "chrome.google.com") {
+      if (parsed.pathname.startsWith("/webstore")) return false;
+      if (host === "chromewebstore.google.com") return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function ensureContentScript(tabId) {
+  try {
+    const response = await chrome.tabs.sendMessage(tabId, { type: "PING" });
+    if (response && response.ok) {
+      return true;
+    }
+  } catch {
+    // Content script not yet injected on this tab.
+  }
+
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ["content.js"],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function updateBadge(tabId, count) {
+  if (typeof tabId !== "number" || tabId < 0) return;
+  const text = count > 0 ? (count > 99 ? "99+" : String(count)) : "";
+  chrome.action.setBadgeText({ tabId, text }).catch(() => {});
+  if (text) {
+    chrome.action.setBadgeBackgroundColor({ tabId, color: BADGE_COLOR }).catch(() => {});
+    if (chrome.action.setBadgeTextColor) {
+      chrome.action.setBadgeTextColor({ tabId, color: "#FFFFFF" }).catch(() => {});
+    }
+  }
+}
+
+chrome.commands.onCommand.addListener(async (command) => {
+  if (command !== "toggle-picker") return;
+
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.id || !isInjectableUrl(tab.url)) return;
+
+    const ready = await ensureContentScript(tab.id);
+    if (!ready) return;
+
+    await chrome.tabs.sendMessage(tab.id, { type: "TOGGLE_PICKER" });
+  } catch {
+    // Tab closed or restricted.
+  }
+});
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!message || !message.type) return false;
+
+  if (message.type === "UPDATE_BADGE") {
+    const tabId = sender.tab && typeof sender.tab.id === "number" ? sender.tab.id : message.tabId;
+    const count = Number(message.count) || 0;
+    updateBadge(tabId, count);
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (message.type === "ENSURE_CONTENT_SCRIPT") {
+    const tabId = message.tabId;
+    if (typeof tabId !== "number") {
+      sendResponse({ ok: false });
+      return false;
+    }
+    ensureContentScript(tabId)
+      .then((ok) => sendResponse({ ok }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  return false;
+});
