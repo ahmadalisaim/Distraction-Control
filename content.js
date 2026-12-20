@@ -426,7 +426,9 @@
     style.textContent = `
       :host {
         all: initial;
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        font-family: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
       }
 
       .dc-layer {
@@ -1768,7 +1770,14 @@
     if (message.type === "TOGGLE_PICKER") {
       if (pickerActive) stopPicker();
       else startPicker();
+      if (panelOpen) closeFloatingPanel();
       sendResponse({ pickerActive });
+      return false;
+    }
+
+    if (message.type === "TOGGLE_PANEL") {
+      toggleFloatingPanel();
+      sendResponse({ panelOpen });
       return false;
     }
 
@@ -1839,7 +1848,1213 @@
   window.addEventListener("dc-redirect-blocked", () => {
     blockedRedirectsCount += 1;
     notifyBadge();
+    if (panelOpen) renderFloatingPanel();
   });
+
+  // ---------------------------------------------------------------------------
+  // In-page Rounded Frosted-Glass Floating Panel (Shadow DOM)
+  // ---------------------------------------------------------------------------
+
+  const PANEL_HOST_ID = "dc-panel-root";
+  let panelHost = null;
+  let panelShadow = null;
+  let panelOpen = false;
+  let panelEls = null;
+
+  function saveSettingsFromPanel() {
+    syncDocumentGuardAttrs();
+    chrome.storage.local.set({ settings }).catch(() => {});
+  }
+
+  function buildFloatingPanel() {
+    if (panelHost && panelHost.isConnected) {
+      if (document.documentElement.lastElementChild !== panelHost) {
+        document.documentElement.appendChild(panelHost);
+      }
+      return;
+    }
+
+    panelHost = document.createElement("div");
+    panelHost.id = PANEL_HOST_ID;
+    panelHost.style.cssText =
+      "all: initial; position: fixed; inset: 0; width: 0; height: 0; z-index: 2147483647; pointer-events: none;";
+    panelShadow = panelHost.attachShadow({ mode: "open" });
+
+    const style = document.createElement("style");
+    style.textContent = `
+      :host {
+        all: initial;
+        font-family: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        color-scheme: light dark;
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      .backdrop {
+        position: fixed;
+        inset: 0;
+        background: transparent;
+        pointer-events: auto;
+        z-index: 2147483646;
+      }
+
+      .panel {
+        --bg: rgba(245, 245, 247, 0.86);
+        --surface: rgba(255, 255, 255, 0.78);
+        --surface-muted: rgba(0, 0, 0, 0.045);
+        --text: #1d1d1f;
+        --text-secondary: #6e6e73;
+        --border: rgba(0, 0, 0, 0.09);
+        --panel-border: rgba(255, 255, 255, 0.65);
+        --accent: #0a84ff;
+        --accent-hover: #0070e0;
+        --accent-soft: rgba(10, 132, 255, 0.14);
+        --success: #28b44c;
+        --success-soft: rgba(40, 180, 76, 0.15);
+        --warning: #ff9f0a;
+        --warning-soft: rgba(255, 159, 10, 0.16);
+        --danger: #ff3b30;
+        --danger-soft: rgba(255, 59, 48, 0.13);
+        --switch-off: rgba(120, 120, 128, 0.28);
+        --scrollbar-thumb: rgba(0, 0, 0, 0.22);
+
+        position: fixed;
+        top: 14px;
+        right: 16px;
+        width: 332px;
+        max-height: calc(100vh - 28px);
+        overflow-y: auto;
+        padding: 13px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        border-radius: 18px;
+        background: var(--bg);
+        backdrop-filter: blur(26px) saturate(180%);
+        -webkit-backdrop-filter: blur(26px) saturate(180%);
+        border: 1px solid var(--panel-border);
+        box-shadow:
+          0 24px 60px rgba(0, 0, 0, 0.24),
+          0 4px 16px rgba(0, 0, 0, 0.1),
+          0 0 0 0.5px rgba(0, 0, 0, 0.12);
+        color: var(--text);
+        font-size: 12.5px;
+        line-height: 1.42;
+        letter-spacing: -0.006em;
+        pointer-events: auto;
+        z-index: 2147483647;
+        transform-origin: top right;
+        opacity: 0;
+        transform: translateY(-8px) scale(0.96);
+        transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .panel.is-open {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+
+      @media (prefers-color-scheme: dark) {
+        .panel {
+          --bg: rgba(28, 28, 30, 0.84);
+          --surface: rgba(44, 44, 46, 0.72);
+          --surface-muted: rgba(255, 255, 255, 0.06);
+          --text: #f5f5f7;
+          --text-secondary: #a1a1a6;
+          --border: rgba(255, 255, 255, 0.1);
+          --panel-border: rgba(255, 255, 255, 0.14);
+          --accent: #0a84ff;
+          --accent-hover: #2d96ff;
+          --accent-soft: rgba(10, 132, 255, 0.24);
+          --success: #32d74b;
+          --success-soft: rgba(50, 215, 75, 0.18);
+          --warning: #ffd60a;
+          --warning-soft: rgba(255, 214, 10, 0.16);
+          --danger: #ff453a;
+          --danger-soft: rgba(255, 69, 58, 0.2);
+          --switch-off: rgba(120, 120, 128, 0.4);
+          --scrollbar-thumb: rgba(255, 255, 255, 0.22);
+          box-shadow:
+            0 28px 68px rgba(0, 0, 0, 0.55),
+            0 6px 20px rgba(0, 0, 0, 0.35),
+            0 0 0 0.5px rgba(255, 255, 255, 0.08);
+        }
+      }
+
+      .panel::-webkit-scrollbar,
+      .hidden-list::-webkit-scrollbar {
+        width: 5px;
+      }
+
+      .panel::-webkit-scrollbar-track,
+      .hidden-list::-webkit-scrollbar-track {
+        background: transparent;
+      }
+
+      .panel::-webkit-scrollbar-thumb,
+      .hidden-list::-webkit-scrollbar-thumb {
+        background: var(--scrollbar-thumb);
+        border-radius: 999px;
+      }
+
+      button:focus-visible,
+      input:focus-visible,
+      summary:focus-visible,
+      .switch input:focus-visible + .slider {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
+      }
+
+      .brand-icon {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        flex-shrink: 0;
+        box-shadow: 0 2px 8px rgba(10, 132, 255, 0.32);
+      }
+
+      .brand-text {
+        min-width: 0;
+      }
+
+      .title {
+        margin: 0;
+        font-size: 13.5px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        line-height: 1.2;
+        color: var(--text);
+      }
+
+      .hostname {
+        display: block;
+        max-width: 150px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 11px;
+        font-weight: 400;
+        letter-spacing: -0.005em;
+        color: var(--text-secondary);
+      }
+
+      .header-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 10.5px;
+        font-weight: 600;
+        background: var(--surface-muted);
+        color: var(--text-secondary);
+      }
+
+      .status-dot {
+        position: relative;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+        flex-shrink: 0;
+      }
+
+      .status-pill.is-active {
+        background: var(--success-soft);
+        color: var(--success);
+        box-shadow: 0 0 0 1px rgba(50, 215, 75, 0.22);
+      }
+
+      .status-pill.is-active .status-dot {
+        box-shadow: 0 0 6px var(--success);
+        animation: dc-dot-breathe 2.2s ease-in-out infinite;
+      }
+
+      .status-pill.is-active .status-dot::after {
+        content: "";
+        position: absolute;
+        inset: -1px;
+        border-radius: 50%;
+        background: var(--success);
+        animation: dc-blip 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+      }
+
+      @keyframes dc-blip {
+        0% {
+          transform: scale(1);
+          opacity: 0.72;
+        }
+        70% {
+          transform: scale(2.8);
+          opacity: 0;
+        }
+        100% {
+          transform: scale(2.8);
+          opacity: 0;
+        }
+      }
+
+      @keyframes dc-dot-breathe {
+        0%, 100% {
+          transform: scale(1);
+          opacity: 1;
+        }
+        50% {
+          transform: scale(1.14);
+          opacity: 0.88;
+        }
+      }
+
+      .status-pill.is-paused {
+        background: var(--warning-soft);
+        color: var(--warning);
+      }
+
+      .close-btn {
+        appearance: none;
+        border: none;
+        background: var(--surface-muted);
+        color: var(--text-secondary);
+        width: 22px;
+        height: 22px;
+        border-radius: 999px;
+        font-family: inherit;
+        font-size: 14px;
+        line-height: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: background 120ms ease, color 120ms ease;
+      }
+
+      .close-btn:hover {
+        background: var(--border);
+        color: var(--text);
+      }
+
+      .actions-section {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .primary-btn {
+        appearance: none;
+        width: 100%;
+        border: none;
+        border-radius: 11px;
+        padding: 10px 12px;
+        background: var(--accent);
+        color: #ffffff;
+        font-family: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        cursor: pointer;
+        box-shadow: 0 2px 10px rgba(10, 132, 255, 0.3);
+        transition: background 120ms ease, transform 80ms ease;
+      }
+
+      .primary-btn:hover {
+        background: var(--accent-hover);
+      }
+
+      .primary-btn:active {
+        transform: scale(0.985);
+      }
+
+      .primary-btn.is-active {
+        background: #3a3a3c;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+      }
+
+      .shortcut-hint {
+        font-family: inherit;
+        font-size: 10px;
+        font-weight: 500;
+        padding: 2px 6px;
+        border-radius: 5px;
+        background: rgba(255, 255, 255, 0.22);
+        color: rgba(255, 255, 255, 0.95);
+      }
+
+      .secondary-btn {
+        appearance: none;
+        width: 100%;
+        border: 1px solid var(--border);
+        border-radius: 11px;
+        padding: 8px 12px;
+        background: var(--surface);
+        color: var(--accent);
+        font-family: inherit;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 120ms ease, transform 80ms ease;
+      }
+
+      .secondary-btn:hover {
+        background: var(--accent-soft);
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 13px;
+        padding: 10px 11px;
+      }
+
+      .setting-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .setting-row.compact {
+        margin-bottom: 8px;
+      }
+
+      .setting-title {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      .setting-title.small {
+        font-size: 12px;
+        font-weight: 500;
+      }
+
+      .setting-subtitle {
+        font-size: 11.2px;
+        color: var(--text-secondary);
+      }
+
+      .mono-host {
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      .divider {
+        height: 1px;
+        background: var(--border);
+        margin: 8px 0;
+      }
+
+      .auto-details-wrap {
+        display: grid;
+        grid-template-rows: 0fr;
+        opacity: 0;
+        transition: grid-template-rows 220ms ease, opacity 180ms ease;
+      }
+
+      .auto-details-wrap.is-open {
+        grid-template-rows: 1fr;
+        opacity: 1;
+      }
+
+      .auto-details {
+        overflow: hidden;
+      }
+
+      .switch {
+        position: relative;
+        display: inline-block;
+        width: 40px;
+        height: 24px;
+        flex-shrink: 0;
+      }
+
+      .switch.small {
+        width: 34px;
+        height: 20px;
+      }
+
+      .switch input {
+        opacity: 0;
+        width: 0;
+        height: 0;
+      }
+
+      .slider {
+        position: absolute;
+        inset: 0;
+        background: var(--switch-off);
+        border-radius: 999px;
+        cursor: pointer;
+        transition: background 160ms ease;
+      }
+
+      .slider::before {
+        content: "";
+        position: absolute;
+        width: 18px;
+        height: 18px;
+        left: 3px;
+        top: 3px;
+        background: #ffffff;
+        border-radius: 50%;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+        transition: transform 160ms ease;
+      }
+
+      .switch.small .slider::before {
+        width: 14px;
+        height: 14px;
+      }
+
+      .switch input:checked + .slider {
+        background: var(--accent);
+      }
+
+      .switch input:checked + .slider::before {
+        transform: translateX(16px);
+      }
+
+      .switch.small input:checked + .slider::before {
+        transform: translateX(14px);
+      }
+
+      .categories {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .check-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 12px;
+        color: var(--text);
+        cursor: pointer;
+        user-select: none;
+        padding: 1px 0;
+      }
+
+      .check-row input[type="checkbox"],
+      .sub-check-row input[type="checkbox"] {
+        accent-color: var(--accent);
+        width: 14px;
+        height: 14px;
+        margin: 0;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+
+      .sub-check-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 11px;
+        color: var(--text-secondary);
+        cursor: pointer;
+        user-select: none;
+        margin: -2px 0 2px 21px;
+        padding: 3px 7px;
+        border-radius: 7px;
+        background: var(--surface-muted);
+      }
+
+      .cat-icon {
+        width: 14px;
+        height: 14px;
+        color: var(--text-secondary);
+        flex-shrink: 0;
+      }
+
+      .cat-label {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .cat-count {
+        font-size: 10px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: var(--accent);
+        background: var(--accent-soft);
+        padding: 1px 6px;
+        border-radius: 999px;
+        flex-shrink: 0;
+      }
+
+      .section-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 7px;
+      }
+
+      .section-title {
+        font-size: 10px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text-secondary);
+      }
+
+      .count-pill {
+        font-size: 10px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: var(--accent);
+        background: var(--accent-soft);
+        padding: 1px 7px;
+        border-radius: 999px;
+      }
+
+      .empty-state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        padding: 8px 6px 4px;
+        color: var(--text-secondary);
+      }
+
+      .empty-icon {
+        width: 20px;
+        height: 20px;
+        margin-bottom: 4px;
+        opacity: 0.55;
+      }
+
+      .empty-text {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text);
+      }
+
+      .empty-sub {
+        font-size: 11px;
+        color: var(--text-secondary);
+        margin-top: 2px;
+      }
+
+      .hidden-groups {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .group {
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        padding: 5px 7px;
+        background: var(--surface-muted);
+      }
+
+      .group-summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11.2px;
+        font-weight: 600;
+        color: var(--text-secondary);
+        cursor: pointer;
+        list-style: none;
+        user-select: none;
+        padding: 1px;
+      }
+
+      .group-summary::-webkit-details-marker {
+        display: none;
+      }
+
+      .group-count {
+        font-size: 10px;
+        font-weight: 600;
+        color: var(--text-secondary);
+        background: var(--surface);
+        padding: 0 6px;
+        border-radius: 999px;
+      }
+
+      .hidden-list {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        margin-top: 6px;
+        max-height: 130px;
+        overflow-y: auto;
+      }
+
+      .hidden-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 8px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        transition: opacity 160ms ease, transform 160ms ease;
+      }
+
+      .hidden-item.is-removing {
+        opacity: 0;
+        transform: translateX(8px);
+      }
+
+      .hidden-item-label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 12px;
+        color: var(--text);
+      }
+
+      .hidden-item-sub {
+        font-size: 10.5px;
+        color: var(--text-secondary);
+      }
+
+      .restore-btn {
+        appearance: none;
+        border: none;
+        background: transparent;
+        color: var(--text-secondary);
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 600;
+        padding: 2px 6px;
+        border-radius: 6px;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background 120ms ease, color 120ms ease;
+      }
+
+      .restore-btn:hover {
+        background: var(--danger-soft);
+        color: var(--danger);
+      }
+
+      .footer {
+        font-size: 10.8px;
+        color: var(--text-secondary);
+        text-align: center;
+        line-height: 1.35;
+      }
+    `;
+
+    const iconUrl = chrome.runtime.getURL("icons/icon48.png");
+
+    const backdrop = document.createElement("div");
+    backdrop.className = "backdrop";
+    backdrop.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeFloatingPanel();
+    });
+
+    const panel = document.createElement("div");
+    panel.className = "panel";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-label", "Distraction Control");
+    panel.innerHTML = `
+      <header class="header">
+        <div class="brand">
+          <img class="brand-icon" src="${iconUrl}" alt="" width="28" height="28">
+          <div class="brand-text">
+            <h1 class="title">Distraction Control</h1>
+            <span class="hostname" id="dc-host"></span>
+          </div>
+        </div>
+        <div class="header-right">
+          <span class="status-pill" id="dc-status-pill">
+            <span class="status-dot"></span>
+            <span id="dc-status-text">Off</span>
+          </span>
+          <button type="button" class="close-btn" id="dc-close-btn" title="Close (Esc)" aria-label="Close">×</button>
+        </div>
+      </header>
+
+      <section class="actions-section">
+        <button type="button" class="primary-btn" id="dc-picker-btn">
+          <span id="dc-picker-label">Hide Distracting Items</span>
+          <kbd class="shortcut-hint">Alt+Shift+H</kbd>
+        </button>
+        <button type="button" class="secondary-btn" id="dc-show-all-btn" hidden>
+          Show Hidden Items (<span id="dc-total-restorable">0</span>)
+        </button>
+      </section>
+
+      <section class="card">
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">Auto-Hide Popups</div>
+            <div class="setting-subtitle">Automatically dismiss common overlays</div>
+          </div>
+          <label class="switch" aria-label="Toggle Auto-Hide Popups">
+            <input type="checkbox" id="dc-auto-global">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="auto-details-wrap" id="dc-auto-wrap">
+          <div class="auto-details">
+            <div class="divider"></div>
+            <div class="setting-row compact">
+              <div class="setting-title small">Active on <span class="mono-host" id="dc-site-host"></span></div>
+              <label class="switch small" aria-label="Toggle Auto-Hide for this site">
+                <input type="checkbox" id="dc-auto-site" checked>
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="categories">
+              <label class="check-row">
+                <input type="checkbox" id="dc-cat-cookies" checked>
+                <svg class="cat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M13.5 8a5.5 5.5 0 1 1-5.5-5.5 2.2 2.2 0 0 0 2.5 2.5 2.2 2.2 0 0 0 3 3Z"/>
+                  <circle cx="6.2" cy="7.2" r="0.7" fill="currentColor" stroke="none"/>
+                  <circle cx="9" cy="10" r="0.7" fill="currentColor" stroke="none"/>
+                  <circle cx="6.5" cy="10.8" r="0.6" fill="currentColor" stroke="none"/>
+                </svg>
+                <span class="cat-label">Cookie banners</span>
+                <span class="cat-count" id="dc-cnt-cookies" hidden>0</span>
+              </label>
+
+              <label class="sub-check-row" id="dc-prefer-reject-row">
+                <input type="checkbox" id="dc-prefer-reject">
+                <span>Prefer “Reject All” before hiding</span>
+              </label>
+
+              <label class="check-row">
+                <input type="checkbox" id="dc-cat-modals" checked>
+                <svg class="cat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2" y="3" width="12" height="10" rx="2"/>
+                  <path d="M2 6h12"/>
+                  <path d="M6.5 9.5h3"/>
+                </svg>
+                <span class="cat-label">Newsletter &amp; modal popups</span>
+                <span class="cat-count" id="dc-cnt-modals" hidden>0</span>
+              </label>
+
+              <label class="check-row">
+                <input type="checkbox" id="dc-cat-promos" checked>
+                <svg class="cat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="4.5" y="1.8" width="7" height="12.4" rx="1.6"/>
+                  <path d="M7.2 11.8h1.6"/>
+                </svg>
+                <span class="cat-label">Floating promos &amp; app banners</span>
+                <span class="cat-count" id="dc-cnt-promos" hidden>0</span>
+              </label>
+
+              <label class="check-row">
+                <input type="checkbox" id="dc-cat-widgets" checked>
+                <svg class="cat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 3.5h10a1.5 1.5 0 0 1 1.5 1.5v5.5A1.5 1.5 0 0 1 13 12H7.2L4 14v-2H3a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 3 3.5Z"/>
+                </svg>
+                <span class="cat-label">Chat widgets</span>
+                <span class="cat-count" id="dc-cnt-widgets" hidden>0</span>
+              </label>
+
+              <label class="check-row">
+                <input type="checkbox" id="dc-cat-redirects" checked>
+                <svg class="cat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8 1.8 13 3.8v3.9c0 3.2-2.1 5.6-5 6.5-2.9-.9-5-3.3-5-6.5V3.8L8 1.8Z"/>
+                  <path d="m6 6 4 4"/>
+                </svg>
+                <span class="cat-label">Block ad redirects (new tabs)</span>
+                <span class="cat-count" id="dc-cnt-redirects" hidden>0</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-header">
+          <span class="section-title">Hidden on this site</span>
+          <span class="count-pill" id="dc-list-count">0</span>
+        </div>
+
+        <div class="empty-state" id="dc-empty-state">
+          <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z"/>
+            <circle cx="12" cy="12" r="2.8"/>
+          </svg>
+          <div class="empty-text">Nothing hidden on this page yet.</div>
+          <div class="empty-sub">Click “Hide Distracting Items” or enable Auto-Hide.</div>
+        </div>
+
+        <div class="hidden-groups" id="dc-hidden-groups" hidden>
+          <details class="group" id="dc-auto-group" open hidden>
+            <summary class="group-summary">
+              <span>Auto-hidden &amp; blocked</span>
+              <span class="group-count" id="dc-auto-group-count">0</span>
+            </summary>
+            <div class="hidden-list" id="dc-auto-list"></div>
+          </details>
+
+          <details class="group" id="dc-manual-group" open hidden>
+            <summary class="group-summary">
+              <span>Manually hidden</span>
+              <span class="group-count" id="dc-manual-group-count">0</span>
+            </summary>
+            <div class="hidden-list" id="dc-manual-list"></div>
+          </details>
+        </div>
+      </section>
+
+      <footer class="footer">
+        Click to select, then click <strong>Hide</strong>. Shift+Click hides instantly.
+      </footer>
+    `;
+
+    panelShadow.append(style, backdrop, panel);
+    document.documentElement.appendChild(panelHost);
+
+    const q = (id) => panelShadow.getElementById(id);
+    panelEls = {
+      panel,
+      host: q("dc-host"),
+      statusPill: q("dc-status-pill"),
+      statusText: q("dc-status-text"),
+      closeBtn: q("dc-close-btn"),
+      pickerBtn: q("dc-picker-btn"),
+      pickerLabel: q("dc-picker-label"),
+      showAllBtn: q("dc-show-all-btn"),
+      totalRestorable: q("dc-total-restorable"),
+      autoGlobal: q("dc-auto-global"),
+      autoWrap: q("dc-auto-wrap"),
+      siteHost: q("dc-site-host"),
+      autoSite: q("dc-auto-site"),
+      catCookies: q("dc-cat-cookies"),
+      preferRejectRow: q("dc-prefer-reject-row"),
+      preferReject: q("dc-prefer-reject"),
+      catModals: q("dc-cat-modals"),
+      catPromos: q("dc-cat-promos"),
+      catWidgets: q("dc-cat-widgets"),
+      catRedirects: q("dc-cat-redirects"),
+      cntCookies: q("dc-cnt-cookies"),
+      cntModals: q("dc-cnt-modals"),
+      cntPromos: q("dc-cnt-promos"),
+      cntWidgets: q("dc-cnt-widgets"),
+      cntRedirects: q("dc-cnt-redirects"),
+      listCount: q("dc-list-count"),
+      emptyState: q("dc-empty-state"),
+      hiddenGroups: q("dc-hidden-groups"),
+      autoGroup: q("dc-auto-group"),
+      autoGroupCount: q("dc-auto-group-count"),
+      autoList: q("dc-auto-list"),
+      manualGroup: q("dc-manual-group"),
+      manualGroupCount: q("dc-manual-group-count"),
+      manualList: q("dc-manual-list"),
+    };
+
+    panelEls.host.textContent = HOSTNAME;
+    panelEls.siteHost.textContent = HOSTNAME;
+
+    panelEls.closeBtn.addEventListener("click", () => closeFloatingPanel());
+
+    panelEls.pickerBtn.addEventListener("click", () => {
+      if (pickerActive) {
+        stopPicker();
+        renderFloatingPanel();
+      } else {
+        closeFloatingPanel();
+        startPicker();
+      }
+    });
+
+    panelEls.showAllBtn.addEventListener("click", async () => {
+      await showAllHidden();
+      renderFloatingPanel();
+    });
+
+    panelEls.autoGlobal.addEventListener("change", () => {
+      settings.autoHideEnabled = panelEls.autoGlobal.checked;
+      autoHidePausedForSession = false;
+      saveSettingsFromPanel();
+      if (isAutoHideActiveOnSite()) {
+        runAutoHide();
+        ensureMutationObserver();
+      } else {
+        restoreAutoHiddenElements();
+      }
+      renderFloatingPanel();
+    });
+
+    panelEls.autoSite.addEventListener("change", () => {
+      if (panelEls.autoSite.checked) {
+        delete settings.disabledAutoHideSites[HOSTNAME];
+      } else {
+        settings.disabledAutoHideSites[HOSTNAME] = true;
+      }
+      autoHidePausedForSession = false;
+      saveSettingsFromPanel();
+      if (isAutoHideActiveOnSite()) {
+        runAutoHide();
+        ensureMutationObserver();
+      } else {
+        restoreAutoHiddenElements();
+      }
+      renderFloatingPanel();
+    });
+
+    panelEls.preferReject.addEventListener("change", () => {
+      settings.preferRejectCookies = panelEls.preferReject.checked;
+      saveSettingsFromPanel();
+      if (isAutoHideActiveOnSite()) {
+        runAutoHide();
+      }
+      setTimeout(renderFloatingPanel, 200);
+    });
+
+    const onCategoryToggle = () => {
+      settings.categories = {
+        cookies: panelEls.catCookies.checked,
+        modals: panelEls.catModals.checked,
+        promos: panelEls.catPromos.checked,
+        widgets: panelEls.catWidgets.checked,
+        redirects: panelEls.catRedirects.checked,
+      };
+      saveSettingsFromPanel();
+      restoreAutoHiddenElements();
+      if (isAutoHideActiveOnSite()) {
+        runAutoHide();
+      }
+      renderFloatingPanel();
+    };
+
+    panelEls.catCookies.addEventListener("change", onCategoryToggle);
+    panelEls.catModals.addEventListener("change", onCategoryToggle);
+    panelEls.catPromos.addEventListener("change", onCategoryToggle);
+    panelEls.catWidgets.addEventListener("change", onCategoryToggle);
+    panelEls.catRedirects.addEventListener("change", onCategoryToggle);
+  }
+
+  function renderFloatingPanel() {
+    if (!panelOpen || !panelEls) return;
+
+    const b = getAutoHiddenBreakdown();
+    const autoCount = countAutoHidden();
+    const restorable = manualRules.length + autoCount;
+    const autoAndBlocked = autoCount + blockedRedirectsCount;
+    const total = restorable + blockedRedirectsCount;
+
+    const setPill = (el, n) => {
+      el.hidden = n <= 0;
+      if (n > 0) el.textContent = String(n);
+    };
+    setPill(panelEls.cntCookies, b.cookies);
+    setPill(panelEls.cntModals, b.modals);
+    setPill(panelEls.cntPromos, b.promos);
+    setPill(panelEls.cntWidgets, b.widgets);
+    setPill(panelEls.cntRedirects, blockedRedirectsCount);
+
+    panelEls.statusPill.classList.remove("is-active", "is-paused");
+    if (!settings.autoHideEnabled) {
+      panelEls.statusText.textContent = "Off";
+    } else if (settings.disabledAutoHideSites[HOSTNAME]) {
+      panelEls.statusPill.classList.add("is-paused");
+      panelEls.statusText.textContent = "Paused";
+    } else {
+      panelEls.statusPill.classList.add("is-active");
+      panelEls.statusText.textContent = "Active";
+    }
+
+    panelEls.pickerBtn.classList.toggle("is-active", pickerActive);
+    panelEls.pickerLabel.textContent = pickerActive ? "Done Hiding" : "Hide Distracting Items";
+    panelEls.showAllBtn.hidden = restorable === 0;
+    panelEls.totalRestorable.textContent = String(restorable);
+
+    panelEls.autoGlobal.checked = settings.autoHideEnabled;
+    panelEls.autoWrap.classList.toggle("is-open", settings.autoHideEnabled);
+    panelEls.autoSite.checked = !settings.disabledAutoHideSites[HOSTNAME];
+    panelEls.catCookies.checked = settings.categories.cookies;
+    panelEls.preferReject.checked = settings.preferRejectCookies;
+    panelEls.preferRejectRow.hidden = !settings.categories.cookies;
+    panelEls.catModals.checked = settings.categories.modals;
+    panelEls.catPromos.checked = settings.categories.promos;
+    panelEls.catWidgets.checked = settings.categories.widgets;
+    panelEls.catRedirects.checked = settings.categories.redirects;
+
+    panelEls.listCount.textContent = String(total);
+    if (total === 0) {
+      panelEls.emptyState.hidden = false;
+      panelEls.hiddenGroups.hidden = true;
+      panelEls.autoList.textContent = "";
+      panelEls.manualList.textContent = "";
+      return;
+    }
+
+    panelEls.emptyState.hidden = true;
+    panelEls.hiddenGroups.hidden = false;
+
+    panelEls.autoList.textContent = "";
+    if (autoAndBlocked > 0) {
+      panelEls.autoGroup.hidden = false;
+      panelEls.autoGroupCount.textContent = String(autoAndBlocked);
+
+      if (autoCount > 0) {
+        const row = document.createElement("div");
+        row.className = "hidden-item";
+
+        const info = document.createElement("div");
+        info.style.minWidth = "0";
+        const label = document.createElement("div");
+        label.className = "hidden-item-label";
+        label.textContent = `Auto-hidden items (${autoCount})`;
+        info.appendChild(label);
+
+        const parts = [];
+        if (b.cookies > 0) parts.push(`${b.cookies} cookie`);
+        if (b.modals > 0) parts.push(`${b.modals} modal`);
+        if (b.promos > 0) parts.push(`${b.promos} promo`);
+        if (b.widgets > 0) parts.push(`${b.widgets} widget`);
+        if (parts.length > 0) {
+          const sub = document.createElement("div");
+          sub.className = "hidden-item-sub";
+          sub.textContent = parts.join(" · ");
+          info.appendChild(sub);
+        }
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "restore-btn";
+        btn.textContent = "Restore";
+        btn.addEventListener("click", () => {
+          row.classList.add("is-removing");
+          autoHidePausedForSession = true;
+          restoreAutoHiddenElements();
+          setTimeout(renderFloatingPanel, 140);
+        });
+
+        row.append(info, btn);
+        panelEls.autoList.appendChild(row);
+      }
+
+      if (blockedRedirectsCount > 0) {
+        const row = document.createElement("div");
+        row.className = "hidden-item";
+        const label = document.createElement("div");
+        label.className = "hidden-item-label";
+        label.textContent = `Blocked ad redirects (${blockedRedirectsCount})`;
+        row.appendChild(label);
+        panelEls.autoList.appendChild(row);
+      }
+    } else {
+      panelEls.autoGroup.hidden = true;
+    }
+
+    panelEls.manualList.textContent = "";
+    if (manualRules.length > 0) {
+      panelEls.manualGroup.hidden = false;
+      panelEls.manualGroupCount.textContent = String(manualRules.length);
+
+      for (const rule of manualRules) {
+        const row = document.createElement("div");
+        row.className = "hidden-item";
+
+        const label = document.createElement("div");
+        label.className = "hidden-item-label";
+        label.textContent = rule.label || rule.selector;
+        label.title = rule.selector;
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "restore-btn";
+        btn.textContent = "×";
+        btn.title = "Restore this item";
+        btn.addEventListener("click", async () => {
+          row.classList.add("is-removing");
+          await removeRuleBySelector(rule.selector);
+          setTimeout(renderFloatingPanel, 140);
+        });
+
+        row.append(label, btn);
+        panelEls.manualList.appendChild(row);
+      }
+    } else {
+      panelEls.manualGroup.hidden = true;
+    }
+  }
+
+  function onPanelKeyDown(e) {
+    if (panelOpen && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeFloatingPanel();
+    }
+  }
+
+  function openFloatingPanel() {
+    buildFloatingPanel();
+    panelOpen = true;
+    renderFloatingPanel();
+    requestAnimationFrame(() => {
+      if (panelEls && panelEls.panel) {
+        panelEls.panel.classList.add("is-open");
+      }
+    });
+    window.addEventListener("keydown", onPanelKeyDown, true);
+  }
+
+  function closeFloatingPanel() {
+    if (!panelOpen) return;
+    panelOpen = false;
+    window.removeEventListener("keydown", onPanelKeyDown, true);
+    if (panelEls && panelEls.panel) {
+      panelEls.panel.classList.remove("is-open");
+    }
+    const hostToRemove = panelHost;
+    setTimeout(() => {
+      if (!panelOpen && hostToRemove && hostToRemove.isConnected) {
+        hostToRemove.remove();
+        if (panelHost === hostToRemove) {
+          panelHost = null;
+          panelShadow = null;
+          panelEls = null;
+        }
+      }
+    }, 180);
+  }
+
+  function toggleFloatingPanel() {
+    if (panelOpen) closeFloatingPanel();
+    else openFloatingPanel();
+  }
 
   // ---------------------------------------------------------------------------
   // Init

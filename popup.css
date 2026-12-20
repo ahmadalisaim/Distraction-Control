@@ -64,10 +64,12 @@ body {
   width: 336px;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  font-size: 13px;
-  line-height: 1.38;
+  font-family: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: 12.5px;
+  line-height: 1.42;
+  letter-spacing: -0.006em;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   overflow-x: hidden;
 }
 
@@ -131,9 +133,9 @@ summary:focus-visible,
 
 .title {
   margin: 0;
-  font-size: 14.5px;
+  font-size: 13.5px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
   line-height: 1.2;
 }
 
@@ -163,15 +165,59 @@ summary:focus-visible,
 }
 
 .status-dot {
+  position: relative;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: currentColor;
+  flex-shrink: 0;
 }
 
 .status-pill.is-active {
   background: var(--success-soft);
   color: var(--success);
+  box-shadow: 0 0 0 1px rgba(50, 215, 75, 0.22);
+}
+
+.status-pill.is-active .status-dot {
+  box-shadow: 0 0 6px var(--success);
+  animation: dc-dot-breathe 2.2s ease-in-out infinite;
+}
+
+.status-pill.is-active .status-dot::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: 50%;
+  background: var(--success);
+  animation: dc-blip 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes dc-blip {
+  0% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  70% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+@keyframes dc-dot-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.14);
+    opacity: 0.88;
+  }
 }
 
 .status-pill.is-paused {
@@ -467,8 +513,9 @@ summary:focus-visible,
 }
 
 .cat-count {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--accent);
   background: var(--accent-soft);
   padding: 1px 6px;
@@ -485,16 +532,17 @@ summary:focus-visible,
 }
 
 .section-title {
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
   color: var(--text-secondary);
 }
 
 .count-pill {
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--accent);
   background: var(--accent-soft);
   padding: 1px 7px;

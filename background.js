@@ -53,6 +53,30 @@ function updateBadge(tabId, count) {
   }
 }
 
+chrome.action.onClicked.addListener(async (tab) => {
+  if (!tab || !tab.id || !isInjectableUrl(tab.url)) {
+    try {
+      await chrome.windows.create({
+        url: chrome.runtime.getURL("popup.html"),
+        type: "popup",
+        width: 356,
+        height: 540,
+      });
+    } catch {
+      // Fallback ignored.
+    }
+    return;
+  }
+
+  try {
+    const ready = await ensureContentScript(tab.id);
+    if (!ready) return;
+    await chrome.tabs.sendMessage(tab.id, { type: "TOGGLE_PANEL" });
+  } catch {
+    // Tab closed or restricted.
+  }
+});
+
 chrome.commands.onCommand.addListener(async (command) => {
   if (command !== "toggle-picker") return;
 
