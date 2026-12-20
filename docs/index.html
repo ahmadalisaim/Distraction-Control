@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Distraction Control — Hide Popups &amp; Clutter in Chrome</title>
+  <meta name="description" content="A Safari-inspired Chrome extension that lets you hide distracting popups, cookie banners, and page clutter with a single click—or automatically—while blocking sneaky ad redirects.">
+  <meta property="og:title" content="Distraction Control — Hide Popups & Clutter in Chrome">
+  <meta property="og:description" content="Click any distraction to dissolve it away. Auto-hide cookie banners, fake dialogs, app promos, chat widgets, and popunder ad redirects.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://ahmadalisaim.github.io/Distraction-Control/">
+  <link rel="icon" type="image/png" href="icon128.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+    <div class="grid-overlay"></div>
+  </div>
+
+  <!-- Navigation -->
+  <header class="nav">
+    <div class="container nav-inner">
+      <a class="nav-brand" href="#">
+        <img src="icon128.png" alt="Distraction Control icon" width="28" height="28">
+        <span>Distraction Control</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#features">Features</a>
+        <a href="#demo">Try Demo</a>
+        <a href="#install">Install</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="star-btn" href="https://github.com/ahmadalisaim/Distraction-Control" target="_blank" rel="noopener noreferrer" aria-label="Star Distraction Control on GitHub">
+          <svg class="star-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/>
+          </svg>
+          <span>Star</span>
+          <span class="star-count" id="navStarCount" hidden>0</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy reveal">
+          <div class="hero-badge">
+            <span class="live-dot"></span>
+            <span>Open-source Chrome Extension · Manifest V3</span>
+          </div>
+
+          <h1 class="hero-title">
+            Browse the web.<br>
+            <span class="gradient-text">Dissolve the noise.</span>
+          </h1>
+
+          <p class="hero-subtitle">
+            Inspired by iOS Safari’s <strong>Hide Distracting Items</strong>. Click any popup, cookie banner, or floating widget to vanish it with a smooth particle dissolve—or let Auto-Hide and the popunder guard clear clutter automatically.
+          </p>
+
+          <div class="hero-ctas">
+            <a class="btn btn-primary" href="#install">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10 3v9m0 0-3.5-3.5M10 12l3.5-3.5M4 15.5h12"/>
+              </svg>
+              <span>Install for Chrome</span>
+            </a>
+
+            <a class="btn btn-secondary star-btn-lg" href="https://github.com/ahmadalisaim/Distraction-Control" target="_blank" rel="noopener noreferrer">
+              <svg class="star-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/>
+              </svg>
+              <span>Star on GitHub</span>
+              <span class="star-count" id="heroStarCount" hidden>0</span>
+            </a>
+          </div>
+
+          <div class="hero-meta">
+            <span><strong>Zero</strong> tracking</span>
+            <span class="sep">·</span>
+            <span><strong>100%</strong> local storage</span>
+            <span class="sep">·</span>
+            <span>Shortcut: <kbd>Alt+Shift+H</kbd></span>
+          </div>
+        </div>
+
+        <!-- Live Interactive Browser Mockup -->
+        <div class="hero-visual reveal" id="demo">
+          <div class="browser-frame">
+            <div class="browser-bar">
+              <div class="window-dots" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+              <div class="address-bar">
+                <span class="lock-dot"></span>
+                <span>example-article.com</span>
+              </div>
+              <button type="button" class="demo-reset-btn" id="demoResetBtn">Reset Demo</button>
+            </div>
+
+            <div class="browser-body" id="demoStage">
+              <canvas class="demo-canvas" id="demoCanvas" aria-hidden="true"></canvas>
+
+              <!-- Fake article content underneath -->
+              <div class="mock-article">
+                <div class="mock-kicker">Technology</div>
+                <div class="mock-headline">A calmer way to read the modern web</div>
+                <div class="mock-line w-100"></div>
+                <div class="mock-line w-92"></div>
+                <div class="mock-line w-86"></div>
+                <div class="mock-line w-95"></div>
+                <div class="mock-line w-70"></div>
+              </div>
+
+              <!-- Clickable distraction items -->
+              <button type="button" class="mock-distraction mock-modal" data-label="Newsletter popup">
+                <span class="distraction-tag">Click to dissolve</span>
+                <strong>Wait! Join our newsletter</strong>
+                <span>Get 14 emails a week you’ll never read.</span>
+              </button>
+
+              <button type="button" class="mock-distraction mock-cookie" data-label="Cookie banner">
+                <span><strong>Cookie preferences:</strong> We use cookies and similar technologies…</span>
+                <span class="distraction-chip">Click to hide</span>
+              </button>
+
+              <button type="button" class="mock-distraction mock-chat" data-label="Chat widget" aria-label="Hide chat widget">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                </svg>
+              </button>
+
+              <!-- Floating glass panel mockup -->
+              <div class="mock-panel" aria-hidden="true">
+                <div class="mock-panel-head">
+                  <div class="mock-panel-title">
+                    <img src="icon128.png" alt="" width="20" height="20">
+                    <span>Distraction Control</span>
+                  </div>
+                  <span class="status-pill is-active">
+                    <span class="status-dot"></span>
+                    <span>Active</span>
+                  </span>
+                </div>
+                <div class="mock-panel-btn">Hide Distracting Items</div>
+                <div class="mock-panel-row">
+                  <span>Cookie banners</span>
+                  <span class="mock-pill" id="mockHiddenCount">0 hidden</span>
+                </div>
+                <div class="mock-panel-row">
+                  <span>Block ad redirects</span>
+                  <span class="mock-switch"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <p class="demo-caption">Interactive preview — click the popup, cookie banner, or chat bubble above to dissolve it.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features Grid -->
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-eyebrow">Features</span>
+          <h2 class="section-title">Everything you need for a quieter browser</h2>
+          <p class="section-subtitle">Built with Manifest V3, Shadow DOM isolation, and zero external dependencies.</p>
+        </div>
+
+        <div class="features-grid">
+          <article class="feature-card reveal">
+            <div class="feature-icon blue">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/>
+                <path d="M13 13l6 6"/>
+              </svg>
+            </div>
+            <h3>Click-to-Hide Picker</h3>
+            <p>Hover any element to preview with a crisp spotlight cutout and live dimensions. Click to confirm, or <strong>Shift+Click</strong> for instant removal.</p>
+          </article>
+
+          <article class="feature-card reveal">
+            <div class="feature-icon cyan">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2l2.4 4.8L20 8l-4 3.9.9 5.6L12 14.9l-4.9 2.6.9-5.6L4 8l5.6-1.2L12 2z"/>
+              </svg>
+            </div>
+            <h3>Particle Dissolve Effect</h3>
+            <p>Hidden elements smoothly vanish into animated particles on an isolated canvas overlay—just like Safari’s native Distraction Control.</p>
+          </article>
+
+          <article class="feature-card reveal">
+            <div class="feature-icon green">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2.5 19.5 5.5v5.8c0 4.8-3.2 8.4-7.5 9.7-4.3-1.3-7.5-4.9-7.5-9.7V5.5L12 2.5Z"/>
+                <path d="m9 9 6 6"/>
+              </svg>
+            </div>
+            <h3>Popunder &amp; Redirect Guard</h3>
+            <p>Early <code>document_start</code> scripts intercept global ad-click listeners, wrap <code>window.open</code>, and stop sneaky new-tab redirects before they fire.</p>
+          </article>
+
+          <article class="feature-card reveal">
+            <div class="feature-icon purple">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-9-9 3.6 3.6 0 0 0 4.2 4.2A3.6 3.6 0 0 0 21 12Z"/>
+                <circle cx="9.5" cy="10.5" r="1" fill="currentColor" stroke="none"/>
+                <circle cx="13.5" cy="14.5" r="1" fill="currentColor" stroke="none"/>
+                <circle cx="10" cy="15.5" r=".9" fill="currentColor" stroke="none"/>
+              </svg>
+            </div>
+            <h3>Smart Auto-Hide &amp; Reject All</h3>
+            <p>Automatically dismiss cookie banners, fake dialogs, chat widgets, and “Open in App” promos—with an optional <strong>Prefer “Reject All”</strong> mode.</p>
+          </article>
+
+          <article class="feature-card reveal">
+            <div class="feature-icon amber">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="4"/>
+                <path d="M8 10h8M8 14h5"/>
+              </svg>
+            </div>
+            <h3>Frosted-Glass Floating Panel</h3>
+            <p>Click the toolbar icon to toggle a true rounded glass panel right on the page with automatic Light/Dark mode and a pulsing <strong>Active</strong> indicator.</p>
+          </article>
+
+          <article class="feature-card reveal">
+            <div class="feature-icon rose">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                <path d="M3 3v5h5"/>
+              </svg>
+            </div>
+            <h3>Persistent Rules &amp; Easy Restore</h3>
+            <p>Rules save locally per website across reloads. Restore any single item with <code>×</code>, undo with <kbd>Ctrl+Z</kbd>, or bring everything back in one click.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- How it works / Install -->
+    <section class="section" id="install">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-eyebrow">Quick Setup</span>
+          <h2 class="section-title">Install in under 30 seconds</h2>
+          <p class="section-subtitle">Load it straight from GitHub in Chrome Developer Mode — no build step required.</p>
+        </div>
+
+        <div class="steps-grid">
+          <div class="step-card reveal">
+            <div class="step-num">01</div>
+            <h3>Clone or download</h3>
+            <p>Download the repository ZIP or clone it locally using Git:</p>
+            <div class="code-block">
+              <code id="cloneCmd">git clone https://github.com/ahmadalisaim/Distraction-Control.git</code>
+              <button type="button" class="copy-btn" id="copyCloneBtn" aria-label="Copy clone command">Copy</button>
+            </div>
+          </div>
+
+          <div class="step-card reveal">
+            <div class="step-num">02</div>
+            <h3>Open Chrome Extensions</h3>
+            <p>Go to <code>chrome://extensions</code> in your browser and toggle <strong>Developer mode</strong> on in the top-right corner.</p>
+          </div>
+
+          <div class="step-card reveal">
+            <div class="step-num">03</div>
+            <h3>Load unpacked &amp; enjoy</h3>
+            <p>Click <strong>Load unpacked</strong>, select the cloned folder, pin the icon, and press <kbd>Alt+Shift+H</kbd> on any page.</p>
+          </div>
+        </div>
+
+        <div class="cta-banner reveal">
+          <div>
+            <h3>Like a cleaner web?</h3>
+            <p>Star <strong>Distraction Control</strong> on GitHub to support future updates and improvements.</p>
+          </div>
+          <div class="cta-banner-actions">
+            <a class="btn btn-primary" href="https://github.com/ahmadalisaim/Distraction-Control" target="_blank" rel="noopener noreferrer">
+              <svg class="star-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/>
+              </svg>
+              <span>Star on GitHub</span>
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/ahmadalisaim/Distraction-Control/archive/refs/heads/main.zip">
+              Download ZIP
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="icon128.png" alt="" width="20" height="20">
+        <span>Distraction Control</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/ahmadalisaim/Distraction-Control" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/ahmadalisaim/Distraction-Control/issues" target="_blank" rel="noopener noreferrer">Report an Issue</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>

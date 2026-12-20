@@ -1,5 +1,7 @@
 # Distraction Control
 
+**Website:** [ahmadalisaim.github.io/Distraction-Control](https://ahmadalisaim.github.io/Distraction-Control/)
+
 A Manifest V3 Chrome extension inspired by iOS Safari's **Hide Distracting Items** feature. Hide distracting popups, cookie banners, sidebars, or any element on a page by clicking it—or enable **Auto-Hide Popups** to dismiss common overlays automatically.
 
 ## Features
