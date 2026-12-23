@@ -34,7 +34,8 @@
         "https://*/*"
       ],
       "js": [
-        "picker_guard.js"
+        "picker_guard.js",
+        "frame_sync.js"
       ],
       "run_at": "document_start",
       "all_frames": true,

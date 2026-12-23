@@ -1644,6 +1644,41 @@
         }
       }
 
+      // 3b. Bare floating ad iframes (e.g. fake antivirus/adblock cards with allow-popups)
+      const adIframes = document.querySelectorAll('iframe[sandbox*="allow-popups"]');
+      for (const el of adIframes) {
+        if (!isElementVisible(el)) continue;
+        const style = getComputedStyle(el);
+        const zIndex = parseInt(style.zIndex, 10);
+        if (style.position === "fixed" && !Number.isNaN(zIndex) && zIndex >= 1000000) {
+          if (hideElementAuto(el, "modals")) {
+            hidAny = true;
+            hidModal = true;
+          }
+        }
+      }
+
+      // 3c. Transparent max-z-index click-hijack overlays (placed over play/pause, fullscreen, etc.)
+      const fixedDivs = document.querySelectorAll("div");
+      for (const el of fixedDivs) {
+        if (el.getAttribute("data-dc-auto-hidden") === "1") continue;
+        if (shadowHost && (el === shadowHost || shadowHost.contains(el))) continue;
+        if (panelHost && (el === panelHost || panelHost.contains(el))) continue;
+        const style = getComputedStyle(el);
+        if (style.position !== "fixed") continue;
+        const zIndex = parseInt(style.zIndex, 10);
+        if (Number.isNaN(zIndex) || zIndex < 2000000000) continue;
+        if (style.cursor !== "pointer") continue;
+        const bg = style.backgroundColor || "";
+        const isTransparentBg = bg === "transparent" || /^rgba\(\s*\d+,\s*\d+,\s*\d+,\s*0(?:\.0+)?\s*\)$/.test(bg);
+        if (!isTransparentBg) continue;
+        if ((el.textContent || "").trim().length > 0) continue;
+        if (el.querySelector("video, img, svg, canvas, input, button, iframe, select, textarea")) continue;
+        if (hideElementAuto(el, "modals")) {
+          hidAny = true;
+        }
+      }
+
       const candidates = document.querySelectorAll("div, section, aside, dialog");
       const backdropCandidates = [];
 
@@ -1815,6 +1850,14 @@
         .then(() => sendResponse({ ok: true }))
         .catch(() => sendResponse({ ok: false }));
       return true;
+    }
+
+    if (message.type === "FRAME_REDIRECT_BLOCKED") {
+      blockedRedirectsCount += 1;
+      notifyBadge();
+      if (panelOpen) renderFloatingPanel();
+      sendResponse({ ok: true });
+      return false;
     }
 
     return false;

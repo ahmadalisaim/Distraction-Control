@@ -104,6 +104,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
 
+  if (message.type === "GET_TOP_HOST") {
+    let hostname = "";
+    try {
+      if (sender.tab && sender.tab.url) {
+        hostname = new URL(sender.tab.url).hostname;
+      }
+    } catch {
+      hostname = "";
+    }
+    sendResponse({ hostname });
+    return false;
+  }
+
+  if (message.type === "FRAME_REDIRECT_BLOCKED") {
+    const tabId = sender.tab && typeof sender.tab.id === "number" ? sender.tab.id : null;
+    if (tabId !== null) {
+      chrome.tabs
+        .sendMessage(tabId, { type: "FRAME_REDIRECT_BLOCKED", detail: message.detail || null }, { frameId: 0 })
+        .catch(() => {});
+    }
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (message.type === "ENSURE_CONTENT_SCRIPT") {
     const tabId = message.tabId;
     if (typeof tabId !== "number") {

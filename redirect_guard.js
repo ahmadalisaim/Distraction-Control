@@ -11,6 +11,10 @@
     typeof HTMLAnchorElement === "function" && HTMLAnchorElement.prototype.click
       ? HTMLAnchorElement.prototype.click
       : null;
+  const origFormSubmit =
+    typeof HTMLFormElement === "function" && HTMLFormElement.prototype.submit
+      ? HTMLFormElement.prototype.submit
+      : null;
 
   let lastTrustedAnchor = null; // { href, origin, time }
 
@@ -112,16 +116,40 @@
     return lastTrustedAnchor.href === parsedUrl.href || lastTrustedAnchor.origin === parsedUrl.origin;
   }
 
-  // Track genuine user clicks on real <a> links so legitimate navigation still works.
+  // Track genuine user clicks on real <a> links and block invisible/hijack _blank links.
   window.addEventListener(
     "click",
     (e) => {
       if (!e || !e.isTrusted) return;
       if (isPickerActive()) return;
       const target = e.target && e.target.closest ? e.target.closest("a[href]") : null;
-      if (!target || isHiddenOrDetachedAnchor(target)) return;
+      if (!target) return;
+
       const parsed = resolveUrl(target.getAttribute("href") || target.href);
-      if (parsed) {
+      const targetAttr = (target.getAttribute("target") || "").toLowerCase();
+      const isNewTab = targetAttr === "_blank" || targetAttr === "_new";
+      const isCrossOrigin = parsed && parsed.origin !== location.origin;
+
+      if (isBlockRedirectsEnabled() && (isNewTab || isCrossOrigin)) {
+        let isHighZOverlay = false;
+        try {
+          const st = getComputedStyle(target);
+          const z = parseInt(st.zIndex, 10);
+          isHighZOverlay =
+            st.position === "fixed" && !Number.isNaN(z) && z >= 1000000 && !(target.innerText || "").trim();
+        } catch {
+          // Ignore.
+        }
+        if (isHiddenOrDetachedAnchor(target) || isHighZOverlay) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          notifyBlocked("auto-hijack-anchor", target.href);
+          return;
+        }
+      }
+
+      if (!isHiddenOrDetachedAnchor(target) && parsed) {
         lastTrustedAnchor = { href: parsed.href, origin: parsed.origin, time: Date.now() };
       }
     },
@@ -182,6 +210,28 @@
       }
 
       return origAnchorClick.apply(this, arguments);
+    };
+  }
+
+  // Wrap HTMLFormElement.prototype.submit to stop sneaky <form target="_blank"> popunders
+  if (origFormSubmit) {
+    HTMLFormElement.prototype.submit = function dcWrappedFormSubmit() {
+      const targetAttr = (this.getAttribute("target") || "").toLowerCase();
+      const isNewTab = targetAttr === "_blank" || targetAttr === "_new";
+      const parsed = resolveUrl(this.getAttribute("action") || this.action);
+      const isCrossOrigin = parsed && parsed.origin !== location.origin;
+
+      if (isPickerActive() && isNewTab) {
+        notifyBlocked("picker-form-submit", this.action);
+        return;
+      }
+
+      if (isBlockRedirectsEnabled() && isNewTab && isCrossOrigin && !matchesRecentTrustedAnchor(parsed)) {
+        notifyBlocked("auto-form-submit", this.action);
+        return;
+      }
+
+      return origFormSubmit.apply(this, arguments);
     };
   }
 })();
