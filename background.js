@@ -1,6 +1,39 @@
 // Distraction Control — Background Service Worker (Manifest V3)
 
 const BADGE_COLOR = "#0A84FF";
+const AD_RULESET_ID = "ad_rules";
+
+async function syncAdRuleset() {
+  if (!chrome.declarativeNetRequest || !chrome.declarativeNetRequest.updateEnabledRulesets) {
+    return;
+  }
+  try {
+    const data = await chrome.storage.local.get(["settings"]);
+    const s = data && data.settings ? data.settings : null;
+    const enable = Boolean(s && s.autoHideEnabled && (!s.categories || s.categories.redirects !== false));
+    await chrome.declarativeNetRequest.updateEnabledRulesets(
+      enable ? { enableRulesetIds: [AD_RULESET_ID] } : { disableRulesetIds: [AD_RULESET_ID] }
+    );
+  } catch {
+    // Ignore DNR toggle errors.
+  }
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  syncAdRuleset();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  syncAdRuleset();
+});
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === "local" && changes.settings) {
+    syncAdRuleset();
+  }
+});
+
+syncAdRuleset();
 
 function isInjectableUrl(url) {
   if (!url) return false;

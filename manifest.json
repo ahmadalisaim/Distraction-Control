@@ -6,7 +6,8 @@
   "permissions": [
     "storage",
     "activeTab",
-    "scripting"
+    "scripting",
+    "declarativeNetRequest"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -73,6 +74,15 @@
       },
       "description": "Toggle Hide Distracting Items mode"
     }
+  },
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "ad_rules",
+        "enabled": true,
+        "path": "ad_rules.json"
+      }
+    ]
   },
   "web_accessible_resources": [
     {
