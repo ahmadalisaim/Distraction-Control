@@ -14,6 +14,38 @@
   let replayingClick = false;
 
   const OWN_ROOT_IDS = new Set(["dc-extension-root", "dc-panel-root"]);
+  const COSMETIC_STYLE_ID = "dc-cosmetic-shield-style";
+
+  // Brave-style instant CSS cosmetic rules injected into EVERY frame before layout/clicks.
+  const COSMETIC_SHIELD_CSS = `
+    div[style*="z-index: 2147483647"][style*="position: fixed"][style*="cursor: pointer"]:empty,
+    div[style*="z-index:2147483647"][style*="position:fixed"][style*="cursor:pointer"]:empty,
+    div[style*="z-index: 2147483647"][style*="position: absolute"][style*="cursor: pointer"]:empty,
+    div[style*="z-index:2147483647"][style*="position:absolute"][style*="cursor:pointer"]:empty,
+    a[style*="z-index: 2147483647"][style*="position: fixed"]:empty,
+    a[style*="z-index:2147483647"][style*="position:fixed"]:empty,
+    iframe[sandbox*="allow-popups"][style*="z-index: 2147483647"],
+    iframe[sandbox*="allow-popups"][style*="z-index:2147483647"] {
+      display: none !important;
+      pointer-events: none !important;
+      visibility: hidden !important;
+    }
+  `;
+
+  function applyCosmeticShieldStyle(enabled) {
+    const existing = document.getElementById(COSMETIC_STYLE_ID);
+    if (!enabled) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing) return;
+    const parent = document.head || document.documentElement;
+    if (!parent) return;
+    const style = document.createElement("style");
+    style.id = COSMETIC_STYLE_ID;
+    style.textContent = COSMETIC_SHIELD_CSS;
+    parent.appendChild(style);
+  }
 
   function isRedirectBlockingEnabled(settings, host) {
     if (!settings || !settings.autoHideEnabled) return false;
@@ -51,10 +83,11 @@
   }
 
   function isTransparentBackground(style) {
-    if (parseFloat(style.opacity) === 0) return true;
+    if (parseFloat(style.opacity) <= 0.05) return true;
     const bg = style.backgroundColor || "";
     if (!bg || bg === "transparent") return true;
-    return /^rgba\(\s*\d+,\s*\d+,\s*\d+,\s*0(?:\.0+)?\s*\)$/.test(bg);
+    const m = bg.match(/^rgba\(\s*\d+,\s*\d+,\s*\d+,\s*([0-9.]+)\s*\)$/);
+    return Boolean(m && parseFloat(m[1]) <= 0.05);
   }
 
   function isClickHijackOverlay(el) {
@@ -76,15 +109,15 @@
     if (style.position !== "fixed" && style.position !== "absolute") return false;
 
     const zIndex = parseInt(style.zIndex, 10);
-    if (Number.isNaN(zIndex) || zIndex < 1000000) return false;
+    if (Number.isNaN(zIndex) || zIndex < 9999) return false;
     if (!isTransparentBackground(style)) return false;
 
     // Must be empty of visible text and real media/controls so we never hide real buttons or players.
     if ((el.textContent || "").trim().length > 0) return false;
     if (el.querySelector("video, img, svg, canvas, input, button, iframe, select, textarea")) return false;
 
-    // For absolute elements, require pointer cursor to avoid touching harmless layout spacers.
-    if (style.position === "absolute" && style.cursor !== "pointer") return false;
+    // For lower z-index or absolute elements, require pointer cursor to avoid touching layout spacers.
+    if ((style.position === "absolute" || zIndex < 1000000) && style.cursor !== "pointer") return false;
 
     // Ignore tiny 0x0 or 1x1 tracking pixels.
     const rect = el.getBoundingClientRect();
@@ -235,7 +268,9 @@
       root.removeAttribute("data-dc-block-redirects");
     }
 
-    if (isOverlayNeutralizationEnabled()) {
+    const neutralize = isOverlayNeutralizationEnabled();
+    applyCosmeticShieldStyle(neutralize);
+    if (neutralize) {
       ensureOverlayObserver();
       scanNodeForOverlays(root);
     }

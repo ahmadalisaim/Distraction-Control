@@ -1,6 +1,6 @@
-// Distraction Control — Main-World Redirect & Popunder Guard
-// Runs at document_start in MAIN world so it wraps window.open and synthetic
-// anchor clicks before ad/popunder scripts run.
+// Distraction Control — Main-World Scriptlet & Redirect Guard
+// Inspired by Brave's adblock-rust scriptlets (no-window-open-if + prevent-addEventListener).
+// Runs at document_start in MAIN world in ALL frames before page/ad scripts execute.
 
 (() => {
   if (window.__dcRedirectGuardInstalled) return;
@@ -15,6 +15,10 @@
     typeof HTMLFormElement === "function" && HTMLFormElement.prototype.submit
       ? HTMLFormElement.prototype.submit
       : null;
+  const origAddEventListener =
+    typeof EventTarget === "function" && EventTarget.prototype.addEventListener
+      ? EventTarget.prototype.addEventListener
+      : null;
 
   let lastTrustedAnchor = null; // { href, origin, time }
 
@@ -27,7 +31,7 @@
         return window.top.document.documentElement.getAttribute(name) === "1";
       }
     } catch {
-      // Cross-origin frame.
+      // Cross-origin frame: rely on frame_sync.js setting the attribute on this frame's documentElement.
     }
     return false;
   }
@@ -67,7 +71,11 @@
     if (!a || !a.isConnected) return true;
     try {
       const style = getComputedStyle(a);
-      if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity) === 0) {
+      if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        parseFloat(style.opacity) <= 0.05
+      ) {
         return true;
       }
       const rect = a.getBoundingClientRect();
@@ -116,47 +124,115 @@
     return lastTrustedAnchor.href === parsedUrl.href || lastTrustedAnchor.origin === parsedUrl.origin;
   }
 
-  // Track genuine user clicks on real <a> links and block invisible/hijack _blank links.
-  window.addEventListener(
+  // ---------------------------------------------------------------------------
+  // 1. Brave-style prevent-addEventListener scriptlet
+  // Neutralizes global popunder/click-hijack listeners before they are even attached.
+  // ---------------------------------------------------------------------------
+
+  const POPUNDER_EVENTS = new Set([
     "click",
-    (e) => {
-      if (!e || !e.isTrusted) return;
-      if (isPickerActive()) return;
-      const target = e.target && e.target.closest ? e.target.closest("a[href]") : null;
-      if (!target) return;
+    "mousedown",
+    "mouseup",
+    "pointerdown",
+    "pointerup",
+    "touchstart",
+    "touchend",
+    "auxclick",
+  ]);
 
-      const parsed = resolveUrl(target.getAttribute("href") || target.href);
-      const targetAttr = (target.getAttribute("target") || "").toLowerCase();
-      const isNewTab = targetAttr === "_blank" || targetAttr === "_new";
-      const isCrossOrigin = parsed && parsed.origin !== location.origin;
+  const POPUNDER_STRONG_RE =
+    /\b(popunder|tabup|pop_under|pop_up_url|werefilledwit|woolderstrolld|dwarfydipso|coronisoralogy)\b/i;
+  const POPUNDER_WINDOW_OPEN_RE = /\bwindow\.open\s*\(|(?<![.\w$])open\s*\(\s*['"]about:blank['"]/i;
+  const POPUNDER_HIJACK_MARKER_RE =
+    /\b(2147483647|createElement\s*\(\s*['"]a['"]|setAttribute\s*\(\s*['"]target['"]|_blank|pointer-events|z-index|zIndex|fromCharCode)\b/i;
 
-      if (isBlockRedirectsEnabled() && (isNewTab || isCrossOrigin)) {
-        let isHighZOverlay = false;
-        try {
-          const st = getComputedStyle(target);
-          const z = parseInt(st.zIndex, 10);
-          isHighZOverlay =
-            st.position === "fixed" && !Number.isNaN(z) && z >= 1000000 && !(target.innerText || "").trim();
-        } catch {
-          // Ignore.
-        }
-        if (isHiddenOrDetachedAnchor(target) || isHighZOverlay) {
-          e.preventDefault();
-          e.stopPropagation();
-          e.stopImmediatePropagation();
-          notifyBlocked("auto-hijack-anchor", target.href);
-          return;
-        }
+  function isPopunderListener(target, type, listener) {
+    if (!listener || !POPUNDER_EVENTS.has(String(type).toLowerCase())) return false;
+    const isGlobalTarget =
+      target === window ||
+      target === document ||
+      target === document.documentElement ||
+      target === document.body;
+    if (!isGlobalTarget) return false;
+
+    const fn = typeof listener === "function" ? listener : listener.handleEvent;
+    if (typeof fn !== "function") return false;
+
+    let src = "";
+    try {
+      src = Function.prototype.toString.call(fn);
+    } catch {
+      return false;
+    }
+    if (!src || src.length > 25000) return false;
+
+    if (POPUNDER_STRONG_RE.test(src)) return true;
+    if (POPUNDER_WINDOW_OPEN_RE.test(src) && POPUNDER_HIJACK_MARKER_RE.test(src)) return true;
+    return false;
+  }
+
+  if (origAddEventListener) {
+    EventTarget.prototype.addEventListener = function dcWrappedAddEventListener(type, listener, options) {
+      if (isBlockRedirectsEnabled() && isPopunderListener(this, type, listener)) {
+        notifyBlocked("prevent-addEventListener", type);
+        return;
       }
+      return origAddEventListener.call(this, type, listener, options);
+    };
+  }
 
-      if (!isHiddenOrDetachedAnchor(target) && parsed) {
-        lastTrustedAnchor = { href: parsed.href, origin: parsed.origin, time: Date.now() };
+  // ---------------------------------------------------------------------------
+  // 2. Track genuine user clicks on real <a> links & block invisible/hijack links
+  // ---------------------------------------------------------------------------
+
+  const clickListener = (e) => {
+    if (!e || !e.isTrusted) return;
+    if (isPickerActive()) return;
+    const target = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+    if (!target) return;
+
+    const parsed = resolveUrl(target.getAttribute("href") || target.href);
+    const targetAttr = (target.getAttribute("target") || "").toLowerCase();
+    const isNewTab = targetAttr === "_blank" || targetAttr === "_new";
+    const isCrossOrigin = parsed && parsed.origin !== location.origin;
+
+    if (isBlockRedirectsEnabled() && (isNewTab || isCrossOrigin)) {
+      let isHighZOverlay = false;
+      try {
+        const st = getComputedStyle(target);
+        const z = parseInt(st.zIndex, 10);
+        isHighZOverlay =
+          (st.position === "fixed" || st.position === "absolute") &&
+          !Number.isNaN(z) &&
+          z >= 9999 &&
+          !(target.innerText || "").trim();
+      } catch {
+        // Ignore.
       }
-    },
-    true
-  );
+      if (isHiddenOrDetachedAnchor(target) || isHighZOverlay) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        notifyBlocked("auto-hijack-anchor", target.href);
+        return;
+      }
+    }
 
-  // Wrap window.open
+    if (!isHiddenOrDetachedAnchor(target) && parsed) {
+      lastTrustedAnchor = { href: parsed.href, origin: parsed.origin, time: Date.now() };
+    }
+  };
+
+  if (origAddEventListener) {
+    origAddEventListener.call(window, "click", clickListener, true);
+  } else {
+    window.addEventListener("click", clickListener, true);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. Brave-style no-window-open-if wrapper (prevents overwriting by ad scripts)
+  // ---------------------------------------------------------------------------
+
   if (origWindowOpen) {
     const wrappedOpen = function dcWrappedOpen(url, target, features) {
       if (isPickerActive()) {
@@ -180,16 +256,23 @@
 
     try {
       Object.defineProperty(window, "open", {
-        value: wrappedOpen,
-        writable: true,
-        configurable: true,
+        get() {
+          return wrappedOpen;
+        },
+        set() {
+          // Ignore attempts by ad scripts to restore or overwrite window.open.
+        },
+        configurable: false,
       });
     } catch {
       window.open = wrappedOpen;
     }
   }
 
-  // Wrap HTMLAnchorElement.prototype.click to stop synthetic _blank / popunder redirects
+  // ---------------------------------------------------------------------------
+  // 4. Wrap HTMLAnchorElement.prototype.click & HTMLFormElement.prototype.submit
+  // ---------------------------------------------------------------------------
+
   if (origAnchorClick) {
     HTMLAnchorElement.prototype.click = function dcWrappedAnchorClick() {
       if (isPickerActive()) {
@@ -213,7 +296,6 @@
     };
   }
 
-  // Wrap HTMLFormElement.prototype.submit to stop sneaky <form target="_blank"> popunders
   if (origFormSubmit) {
     HTMLFormElement.prototype.submit = function dcWrappedFormSubmit() {
       const targetAttr = (this.getAttribute("target") || "").toLowerCase();
