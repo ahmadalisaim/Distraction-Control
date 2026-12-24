@@ -109,8 +109,13 @@
     if (style.position !== "fixed" && style.position !== "absolute") return false;
 
     const zIndex = parseInt(style.zIndex, 10);
-    if (Number.isNaN(zIndex) || zIndex < 50) return false;
+    if (Number.isNaN(zIndex) || zIndex < 9999) return false;
     if (!isTransparentBackground(style)) return false;
+
+    // Never hide legitimate UI click-away backdrops nested inside app/player buttons.
+    if (zIndex < 1000000 && el.parentElement && el.parentElement.closest('button, [role="button"], .vf-button')) {
+      return false;
+    }
 
     // Must be empty of visible text and real media/controls so we never hide real buttons or players.
     if (el.children.length > 0) return false;
@@ -120,19 +125,11 @@
     const rect = el.getBoundingClientRect();
     if (rect.width < 8 || rect.height < 8) return false;
 
-    const coversMostViewport =
-      style.position === "fixed" &&
-      rect.width >= window.innerWidth * 0.6 &&
-      rect.height >= window.innerHeight * 0.6;
-
-    // Case A: Empty invisible fixed overlay covering most of the viewport/player (e.g. vidfast.vc z-index: 998).
-    if (coversMostViewport) return true;
-
-    // Case B: High-z-index invisible overlay (e.g. framextv.app z-index: 2147483647 click-hijack divs).
+    // Case A: High-z-index invisible overlay (e.g. framextv.app z-index: 2147483647 click-hijack divs).
     if (zIndex >= 1000000) return true;
 
-    // Case C: Medium-z-index invisible overlay explicitly masquerading as clickable.
-    if (zIndex >= 9999 && style.cursor === "pointer") return true;
+    // Case B: Medium-z-index invisible overlay explicitly masquerading as clickable.
+    if (style.cursor === "pointer") return true;
 
     return false;
   }
