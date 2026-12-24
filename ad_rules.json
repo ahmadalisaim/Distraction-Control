@@ -160,5 +160,50 @@
       "urlFilter": "||acscdn.com^",
       "resourceTypes": ["sub_frame", "script", "xmlhttprequest", "ping"]
     }
+  },
+  {
+    "id": 19,
+    "priority": 1,
+    "action": { "type": "block" },
+    "condition": {
+      "urlFilter": "||eartismadeofl.org^",
+      "resourceTypes": ["main_frame", "sub_frame", "script", "xmlhttprequest", "ping", "other"]
+    }
+  },
+  {
+    "id": 20,
+    "priority": 1,
+    "action": { "type": "block" },
+    "condition": {
+      "urlFilter": "||ghabovethec.info^",
+      "resourceTypes": ["main_frame", "sub_frame", "script", "xmlhttprequest", "ping", "other"]
+    }
+  },
+  {
+    "id": 21,
+    "priority": 1,
+    "action": { "type": "block" },
+    "condition": {
+      "urlFilter": "||6lotn37ejt2wr358wq8.cfd^",
+      "resourceTypes": ["main_frame", "sub_frame", "script", "xmlhttprequest", "ping", "other"]
+    }
+  },
+  {
+    "id": 22,
+    "priority": 1,
+    "action": { "type": "block" },
+    "condition": {
+      "urlFilter": "||yellowgo.site^",
+      "resourceTypes": ["main_frame", "sub_frame", "script", "xmlhttprequest", "ping", "other"]
+    }
+  },
+  {
+    "id": 23,
+    "priority": 1,
+    "action": { "type": "block" },
+    "condition": {
+      "urlFilter": "||s.optvz.com^",
+      "resourceTypes": ["main_frame", "sub_frame", "script", "xmlhttprequest", "ping", "other"]
+    }
   }
 ]
