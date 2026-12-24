@@ -173,6 +173,10 @@
 
   if (origAddEventListener) {
     EventTarget.prototype.addEventListener = function dcWrappedAddEventListener(type, listener, options) {
+      // Avoid noisy Chrome Permissions Policy warnings when page scripts attempt to attach deprecated 'unload'.
+      if (type === "unload" && this === window) {
+        return;
+      }
       if (isBlockRedirectsEnabled() && isPopunderListener(this, type, listener)) {
         notifyBlocked("prevent-addEventListener", type);
         return;
