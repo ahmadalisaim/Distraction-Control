@@ -14,10 +14,15 @@ const DEFAULT_SETTINGS = {
 };
 
 const els = {
+  siteFaviconBadge: document.getElementById("siteFaviconBadge"),
   hostnameBadge: document.getElementById("hostnameBadge"),
   statusPill: document.getElementById("statusPill"),
   statusText: document.getElementById("statusText"),
   unsupportedBanner: document.getElementById("unsupportedBanner"),
+  metricsStrip: document.getElementById("metricsStrip"),
+  metricManual: document.getElementById("metricManual"),
+  metricAuto: document.getElementById("metricAuto"),
+  metricBlocked: document.getElementById("metricBlocked"),
   togglePickerBtn: document.getElementById("togglePickerBtn"),
   togglePickerLabel: document.getElementById("togglePickerLabel"),
   showAllBtn: document.getElementById("showAllBtn"),
@@ -40,6 +45,7 @@ const els = {
   countWidgets: document.getElementById("countWidgets"),
   countRedirects: document.getElementById("countRedirects"),
   hiddenListSection: document.getElementById("hiddenListSection"),
+  peekHint: document.getElementById("peekHint"),
   hiddenListCount: document.getElementById("hiddenListCount"),
   emptyState: document.getElementById("emptyState"),
   hiddenGroups: document.getElementById("hiddenGroups"),
@@ -53,6 +59,7 @@ const els = {
 
 let activeTabId = null;
 let currentHostname = "";
+let currentFaviconUrl = "";
 let isSupportedPage = false;
 let currentSettings = structuredClone(DEFAULT_SETTINGS);
 let pageState = {
@@ -130,6 +137,30 @@ function setCountPill(el, count) {
   if (n > 0) el.textContent = String(n);
 }
 
+function renderSiteBadge() {
+  if (!isSupportedPage || !currentHostname) {
+    els.siteFaviconBadge.hidden = true;
+    els.siteFaviconBadge.textContent = "";
+    return;
+  }
+
+  els.siteFaviconBadge.hidden = false;
+  els.siteFaviconBadge.textContent = "";
+
+  const fallbackLetter = currentHostname.replace(/^www\./i, "").charAt(0).toUpperCase() || "•";
+  if (currentFaviconUrl && /^https?:\/\//i.test(currentFaviconUrl)) {
+    const img = document.createElement("img");
+    img.src = currentFaviconUrl;
+    img.alt = "";
+    img.addEventListener("error", () => {
+      els.siteFaviconBadge.textContent = fallbackLetter;
+    });
+    els.siteFaviconBadge.appendChild(img);
+  } else {
+    els.siteFaviconBadge.textContent = fallbackLetter;
+  }
+}
+
 function renderStatusPill() {
   if (!isSupportedPage) {
     els.statusPill.hidden = true;
@@ -141,6 +172,7 @@ function renderStatusPill() {
 
   if (!currentSettings.autoHideEnabled) {
     els.statusText.textContent = "Off";
+    els.statusPill.title = "Click to enable Auto-Hide Shield";
     return;
   }
 
@@ -148,9 +180,11 @@ function renderStatusPill() {
   if (pausedOnSite) {
     els.statusPill.classList.add("is-paused");
     els.statusText.textContent = "Paused";
+    els.statusPill.title = `Click to resume Auto-Hide on ${currentHostname}`;
   } else {
     els.statusPill.classList.add("is-active");
     els.statusText.textContent = "Active";
+    els.statusPill.title = `Click to pause Auto-Hide on ${currentHostname}`;
   }
 }
 
@@ -161,6 +195,11 @@ function renderHiddenList() {
   const restorableCount = manualRules.length + autoCount;
   const autoAndBlockedCount = autoCount + blockedCount;
   const totalCount = restorableCount + blockedCount;
+
+  els.metricsStrip.hidden = !isSupportedPage;
+  els.metricManual.textContent = String(manualRules.length);
+  els.metricAuto.textContent = String(autoCount);
+  els.metricBlocked.textContent = String(blockedCount);
 
   const b = pageState.autoHiddenBreakdown || {};
   setCountPill(els.countCookies, b.cookies);
@@ -173,6 +212,7 @@ function renderHiddenList() {
   els.showAllBtn.hidden = !isSupportedPage || restorableCount === 0;
   els.hiddenListSection.hidden = !isSupportedPage;
   els.hiddenListCount.textContent = String(totalCount);
+  els.peekHint.hidden = manualRules.length === 0;
 
   if (!isSupportedPage || totalCount === 0) {
     els.emptyState.hidden = false;
@@ -195,8 +235,11 @@ function renderHiddenList() {
       const row = document.createElement("div");
       row.className = "hidden-item";
 
+      const dot = document.createElement("span");
+      dot.className = "hidden-item-dot is-auto";
+
       const info = document.createElement("div");
-      info.style.minWidth = "0";
+      info.className = "hidden-item-info";
 
       const label = document.createElement("div");
       label.className = "hidden-item-label";
@@ -226,7 +269,7 @@ function renderHiddenList() {
         setTimeout(refreshPageState, 140);
       });
 
-      row.append(info, btn);
+      row.append(dot, info, btn);
       els.autoHiddenList.appendChild(row);
     }
 
@@ -234,18 +277,25 @@ function renderHiddenList() {
       const row = document.createElement("div");
       row.className = "hidden-item";
 
+      const dot = document.createElement("span");
+      dot.className = "hidden-item-dot is-redirect";
+
+      const info = document.createElement("div");
+      info.className = "hidden-item-info";
+
       const label = document.createElement("div");
       label.className = "hidden-item-label";
       label.textContent = `Blocked ad redirects (${blockedCount})`;
+      info.appendChild(label);
 
-      row.appendChild(label);
+      row.append(dot, info);
       els.autoHiddenList.appendChild(row);
     }
   } else {
     els.autoGroup.hidden = true;
   }
 
-  // Manually hidden group
+  // Manually hidden group with hover-to-peek
   els.manualHiddenList.textContent = "";
   if (manualRules.length > 0) {
     els.manualGroup.hidden = false;
@@ -253,26 +303,47 @@ function renderHiddenList() {
 
     for (const rule of manualRules) {
       const row = document.createElement("div");
-      row.className = "hidden-item";
+      row.className = "hidden-item is-peekable";
+
+      const dot = document.createElement("span");
+      dot.className = "hidden-item-dot";
+
+      const info = document.createElement("div");
+      info.className = "hidden-item-info";
 
       const label = document.createElement("div");
       label.className = "hidden-item-label";
       label.textContent = rule.label || rule.selector;
       label.title = rule.selector;
 
+      const sel = document.createElement("div");
+      sel.className = "hidden-item-sub is-selector";
+      sel.textContent = rule.selector;
+      sel.title = rule.selector;
+
+      info.append(label, sel);
+
+      const startPeek = () => sendToTab({ type: "PEEK_RULE", selector: rule.selector });
+      const stopPeek = () => sendToTab({ type: "CLEAR_PEEK" });
+      row.addEventListener("mouseenter", startPeek);
+      row.addEventListener("mouseleave", stopPeek);
+
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "restore-btn";
-      btn.textContent = "×";
+      btn.textContent = "Restore";
       btn.title = "Restore this item";
       btn.setAttribute("aria-label", `Restore ${rule.label || rule.selector}`);
+      btn.addEventListener("focus", startPeek);
+      btn.addEventListener("blur", stopPeek);
       btn.addEventListener("click", async () => {
         row.classList.add("is-removing");
+        await sendToTab({ type: "CLEAR_PEEK" });
         await sendToTab({ type: "REMOVE_RULE", selector: rule.selector });
         setTimeout(refreshPageState, 140);
       });
 
-      row.append(label, btn);
+      row.append(dot, info, btn);
       els.manualHiddenList.appendChild(row);
     }
   } else {
@@ -295,6 +366,7 @@ function render() {
     els.togglePickerLabel.textContent = "Hide Distracting Items";
   }
 
+  renderSiteBadge();
   renderStatusPill();
 
   els.autoHideGlobalToggle.checked = currentSettings.autoHideEnabled;
@@ -339,8 +411,26 @@ async function refreshPageState() {
 }
 
 function bindEvents() {
+  els.statusPill.addEventListener("click", async () => {
+    if (!isSupportedPage) return;
+    if (!currentSettings.autoHideEnabled) {
+      currentSettings.autoHideEnabled = true;
+      if (currentHostname) delete currentSettings.disabledAutoHideSites[currentHostname];
+    } else if (currentHostname) {
+      if (currentSettings.disabledAutoHideSites[currentHostname]) {
+        delete currentSettings.disabledAutoHideSites[currentHostname];
+      } else {
+        currentSettings.disabledAutoHideSites[currentHostname] = true;
+      }
+    }
+    await saveSettings();
+    render();
+    setTimeout(refreshPageState, 180);
+  });
+
   els.togglePickerBtn.addEventListener("click", async () => {
     if (!isSupportedPage) return;
+    await sendToTab({ type: "CLEAR_PEEK" });
     const res = await sendToTab({ type: "TOGGLE_PICKER" });
     if (res && res.pickerActive) {
       window.close();
@@ -351,6 +441,7 @@ function bindEvents() {
 
   els.showAllBtn.addEventListener("click", async () => {
     if (!isSupportedPage) return;
+    await sendToTab({ type: "CLEAR_PEEK" });
     await sendToTab({ type: "SHOW_ALL_HIDDEN" });
     await refreshPageState();
   });
@@ -398,6 +489,10 @@ function bindEvents() {
   els.catPromos.addEventListener("change", onCategoryChange);
   els.catWidgets.addEventListener("change", onCategoryChange);
   els.catRedirects.addEventListener("change", onCategoryChange);
+
+  window.addEventListener("pagehide", () => {
+    sendToTab({ type: "CLEAR_PEEK" });
+  });
 }
 
 async function init() {
@@ -410,6 +505,7 @@ async function init() {
   if (tab && tab.id && isInjectableUrl(tab.url)) {
     activeTabId = tab.id;
     currentHostname = new URL(tab.url).hostname;
+    currentFaviconUrl = tab.favIconUrl || "";
     isSupportedPage = await ensureContentScript(activeTabId);
   } else {
     isSupportedPage = false;

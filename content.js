@@ -9,6 +9,7 @@
   const SHADOW_HOST_ID = "dc-extension-root";
   const MANUAL_STYLE_ID = "dc-manual-hide-style";
   const SCROLL_UNLOCK_STYLE_ID = "dc-scroll-unlock-style";
+  const PEEK_STYLE_ID = "dc-peek-preview-style";
 
   const DEFAULT_SETTINGS = {
     autoHideEnabled: false,
@@ -31,10 +32,12 @@
 
   let hoveredEl = null;
   let lockedEl = null;
+  const selectionHistory = []; // Child elements saved when expanding via Parent ↑
   const undoStack = []; // { selector, label, createdAt }
   let lastContextTarget = null;
   let lastContextX = 0;
   let lastContextY = 0;
+  let peekSelector = null;
 
   let shadowHost = null;
   let shadowRoot = null;
@@ -48,6 +51,14 @@
   let animCtx = null;
   let animRafId = null;
   let activeParticles = [];
+
+  function prefersReducedMotion() {
+    try {
+      return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch {
+      return false;
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // Storage helpers
@@ -113,6 +124,7 @@
     const validSelectors = [];
     for (const rule of manualRules) {
       if (!rule || !rule.selector) continue;
+      if (peekSelector && rule.selector === peekSelector) continue;
       try {
         document.querySelector(rule.selector);
         validSelectors.push(rule.selector);
@@ -479,45 +491,122 @@
         position: fixed;
         display: none;
         pointer-events: none;
-        border: 2px solid #0A84FF;
-        background: rgba(10, 132, 255, 0.14);
-        border-radius: 6px;
+        border: 1.5px solid #0A84FF;
+        background: rgba(10, 132, 255, 0.12);
+        border-radius: 7px;
         box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), 0 8px 24px rgba(10, 132, 255, 0.18);
         transition: top 55ms ease-out, left 55ms ease-out, width 55ms ease-out, height 55ms ease-out;
         box-sizing: border-box;
       }
 
       .dc-highlight.is-locked {
-        background: rgba(10, 132, 255, 0.12);
+        background: rgba(10, 132, 255, 0.1);
         border-color: #0A84FF;
         box-shadow:
-          0 0 0 9999px rgba(0, 0, 0, 0.34),
+          0 0 0 9999px rgba(0, 0, 0, 0.36),
           0 0 0 3px rgba(10, 132, 255, 0.32),
-          0 12px 32px rgba(0, 0, 0, 0.25);
+          0 12px 32px rgba(0, 0, 0, 0.28);
+      }
+
+      .dc-reticle {
+        position: absolute;
+        width: 10px;
+        height: 10px;
+        border-color: #0A84FF;
+        border-style: solid;
+        border-width: 0;
+        pointer-events: none;
+        transition: transform 120ms ease;
+      }
+
+      .dc-reticle.is-tl {
+        top: -2px;
+        left: -2px;
+        border-top-width: 3px;
+        border-left-width: 3px;
+        border-top-left-radius: 6px;
+      }
+
+      .dc-reticle.is-tr {
+        top: -2px;
+        right: -2px;
+        border-top-width: 3px;
+        border-right-width: 3px;
+        border-top-right-radius: 6px;
+      }
+
+      .dc-reticle.is-bl {
+        bottom: -2px;
+        left: -2px;
+        border-bottom-width: 3px;
+        border-left-width: 3px;
+        border-bottom-left-radius: 6px;
+      }
+
+      .dc-reticle.is-br {
+        bottom: -2px;
+        right: -2px;
+        border-bottom-width: 3px;
+        border-right-width: 3px;
+        border-bottom-right-radius: 6px;
+      }
+
+      .dc-highlight.is-locked .dc-reticle {
+        border-color: #38a0ff;
       }
 
       .dc-tag-badge {
         position: absolute;
-        top: -24px;
+        top: -28px;
         left: -2px;
-        max-width: 300px;
+        max-width: min(380px, calc(100vw - 24px));
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
         overflow: hidden;
-        text-overflow: ellipsis;
         white-space: nowrap;
-        background: #0A84FF;
+        background: rgba(10, 132, 255, 0.96);
         color: #FFFFFF;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-size: 11px;
         font-weight: 600;
-        line-height: 1;
-        padding: 4px 8px;
-        border-radius: 6px 6px 6px 2px;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+        line-height: 1.1;
+        padding: 4px 9px;
+        border-radius: 7px 7px 7px 2px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.25);
       }
 
       .dc-tag-badge.is-inside {
         top: 6px;
         left: 6px;
-        border-radius: 6px;
+        border-radius: 7px;
+      }
+
+      .dc-crumb-parent {
+        opacity: 0.78;
+        font-weight: 500;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 130px;
+      }
+
+      .dc-crumb-sep {
+        opacity: 0.65;
+      }
+
+      .dc-crumb-target {
+        font-weight: 700;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 170px;
+      }
+
+      .dc-crumb-dim {
+        opacity: 0.88;
+        padding-left: 6px;
+        border-left: 1px solid rgba(255, 255, 255, 0.32);
+        font-variant-numeric: tabular-nums;
+        flex-shrink: 0;
       }
 
       .dc-confirm-pill {
@@ -724,6 +813,65 @@
       .dc-toast-undo:hover {
         background: #2392FF;
       }
+
+      .dc-peek-box {
+        position: fixed;
+        display: none;
+        pointer-events: none;
+        border: 2px dashed #0A84FF;
+        background: rgba(10, 132, 255, 0.14);
+        border-radius: 8px;
+        box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.22);
+        animation: dc-peek-pulse 1.15s ease-in-out infinite;
+        box-sizing: border-box;
+      }
+
+      .dc-peek-tag {
+        position: absolute;
+        top: -24px;
+        left: -2px;
+        background: #0A84FF;
+        color: #FFFFFF;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 10.5px;
+        font-weight: 600;
+        line-height: 1;
+        padding: 4px 8px;
+        border-radius: 6px;
+        white-space: nowrap;
+        max-width: 280px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+      }
+
+      .dc-peek-tag.is-inside {
+        top: 6px;
+        left: 6px;
+      }
+
+      @keyframes dc-peek-pulse {
+        0%, 100% {
+          box-shadow: 0 0 0 2px rgba(10, 132, 255, 0.5), 0 0 0 6px rgba(10, 132, 255, 0.16);
+        }
+        50% {
+          box-shadow: 0 0 0 2px rgba(10, 132, 255, 0.9), 0 0 0 10px rgba(10, 132, 255, 0.06);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .dc-highlight,
+        .dc-reticle,
+        .dc-hide-btn,
+        .dc-icon-btn,
+        .dc-tool-btn,
+        .dc-toast,
+        .dc-toast-undo,
+        .dc-peek-box {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
     `;
 
     const layer = document.createElement("div");
@@ -738,9 +886,32 @@
     const highlight = document.createElement("div");
     highlight.className = "dc-highlight";
 
+    for (const corner of ["is-tl", "is-tr", "is-bl", "is-br"]) {
+      const reticle = document.createElement("span");
+      reticle.className = `dc-reticle ${corner}`;
+      highlight.appendChild(reticle);
+    }
+
     const tagBadge = document.createElement("div");
     tagBadge.className = "dc-tag-badge";
+
+    const crumbParent = document.createElement("span");
+    crumbParent.className = "dc-crumb-parent";
+    const crumbSep = document.createElement("span");
+    crumbSep.className = "dc-crumb-sep";
+    crumbSep.textContent = "›";
+    const crumbTarget = document.createElement("span");
+    crumbTarget.className = "dc-crumb-target";
+    const crumbDim = document.createElement("span");
+    crumbDim.className = "dc-crumb-dim";
+    tagBadge.append(crumbParent, crumbSep, crumbTarget, crumbDim);
     highlight.appendChild(tagBadge);
+
+    const peekBox = document.createElement("div");
+    peekBox.className = "dc-peek-box";
+    const peekTag = document.createElement("div");
+    peekTag.className = "dc-peek-tag";
+    peekBox.appendChild(peekTag);
 
     const confirmPill = document.createElement("div");
     confirmPill.className = "dc-confirm-pill";
@@ -750,6 +921,13 @@
     pillParentBtn.className = "dc-icon-btn";
     pillParentBtn.title = "Select parent element (ArrowUp)";
     pillParentBtn.textContent = "↑";
+
+    const pillChildBtn = document.createElement("button");
+    pillChildBtn.type = "button";
+    pillChildBtn.className = "dc-icon-btn";
+    pillChildBtn.title = "Select previous child element (ArrowDown)";
+    pillChildBtn.textContent = "↓";
+    pillChildBtn.disabled = true;
 
     const hideBtn = document.createElement("button");
     hideBtn.type = "button";
@@ -762,7 +940,7 @@
     cancelPillBtn.title = "Cancel selection (Esc)";
     cancelPillBtn.textContent = "×";
 
-    confirmPill.append(pillParentBtn, hideBtn, cancelPillBtn);
+    confirmPill.append(pillParentBtn, pillChildBtn, hideBtn, cancelPillBtn);
 
     const toolbar = document.createElement("div");
     toolbar.className = "dc-toolbar";
@@ -779,6 +957,12 @@
     parentBtn.className = "dc-tool-btn";
     parentBtn.textContent = "Parent ↑";
     parentBtn.disabled = true;
+
+    const childBtn = document.createElement("button");
+    childBtn.type = "button";
+    childBtn.className = "dc-tool-btn";
+    childBtn.textContent = "Child ↓";
+    childBtn.disabled = true;
 
     const undoBtn = document.createElement("button");
     undoBtn.type = "button";
@@ -797,7 +981,7 @@
     doneBtn.className = "dc-tool-btn dc-done-btn";
     doneBtn.textContent = "Done";
 
-    toolbar.append(dot, status, parentBtn, undoBtn, dockBtn, doneBtn);
+    toolbar.append(dot, status, parentBtn, childBtn, undoBtn, dockBtn, doneBtn);
 
     const toast = document.createElement("div");
     toast.className = "dc-toast";
@@ -817,7 +1001,7 @@
 
     toast.append(toastDot, toastText, toastUndoBtn);
 
-    layer.append(shield, animCanvas, highlight, confirmPill, toolbar, toast);
+    layer.append(shield, animCanvas, peekBox, highlight, confirmPill, toolbar, toast);
     shadowRoot.append(style, layer);
     document.documentElement.appendChild(shadowHost);
 
@@ -862,6 +1046,12 @@
       selectParentElement();
     });
 
+    pillChildBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      selectChildElement();
+    });
+
     cancelPillBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -872,6 +1062,12 @@
       e.preventDefault();
       e.stopPropagation();
       selectParentElement();
+    });
+
+    childBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      selectChildElement();
     });
 
     undoBtn.addEventListener("click", (e) => {
@@ -905,12 +1101,20 @@
       shield,
       highlight,
       tagBadge,
+      crumbParent,
+      crumbSep,
+      crumbTarget,
+      crumbDim,
+      peekBox,
+      peekTag,
       confirmPill,
       pillParentBtn,
+      pillChildBtn,
       hideBtn,
       toolbar,
       status,
       parentBtn,
+      childBtn,
       undoBtn,
       dockBtn,
       doneBtn,
@@ -921,7 +1125,7 @@
   }
 
   function removeShadowUI() {
-    if (shadowHost && activeParticles.length === 0 && !toastVisible) {
+    if (shadowHost && activeParticles.length === 0 && !toastVisible && !peekSelector) {
       shadowHost.remove();
       shadowHost = null;
       shadowRoot = null;
@@ -931,14 +1135,70 @@
     }
   }
 
+  function clearPeekOverlay() {
+    const hadPeek = Boolean(peekSelector);
+    peekSelector = null;
+    const peekStyle = document.getElementById(PEEK_STYLE_ID);
+    if (peekStyle) peekStyle.remove();
+    if (ui && ui.peekBox) {
+      ui.peekBox.style.display = "none";
+    }
+    if (hadPeek) {
+      applyManualHideStyle();
+    }
+    if (!pickerActive && activeParticles.length === 0) {
+      removeShadowUI();
+    }
+  }
+
+  function showPeekOverlay(selector) {
+    if (!selector || pickerActive) return;
+    clearPeekOverlay();
+
+    let el = null;
+    try {
+      el = document.querySelector(selector);
+    } catch {
+      return;
+    }
+    if (!el || !el.isConnected) return;
+
+    peekSelector = selector;
+    applyManualHideStyle();
+
+    const style = document.createElement("style");
+    style.id = PEEK_STYLE_ID;
+    style.textContent = `${selector} {\n  opacity: 0.45 !important;\n  pointer-events: none !important;\n}`;
+    ensureStyleParent().appendChild(style);
+
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return;
+    }
+
+    ensureShadowUI();
+    if (!ui || !ui.peekBox) return;
+
+    ui.peekBox.style.display = "block";
+    ui.peekBox.style.top = `${rect.top}px`;
+    ui.peekBox.style.left = `${rect.left}px`;
+    ui.peekBox.style.width = `${rect.width}px`;
+    ui.peekBox.style.height = `${rect.height}px`;
+    ui.peekTag.textContent = `Preview: ${getCompactTagString(el)}`;
+    ui.peekTag.classList.toggle("is-inside", rect.top < 28);
+  }
+
   function updateToolbarState() {
     if (!ui) return;
     ui.undoBtn.disabled = undoStack.length === 0;
     const canExpand = Boolean(lockedEl && lockedEl.parentElement && !isForbiddenTarget(lockedEl.parentElement));
+    const canShrink = Boolean(lockedEl && selectionHistory.length > 0);
     ui.parentBtn.disabled = !canExpand;
     ui.pillParentBtn.disabled = !canExpand;
+    ui.childBtn.disabled = !canShrink;
+    ui.pillChildBtn.disabled = !canShrink;
     if (lockedEl) {
-      ui.status.textContent = "Click Hide to confirm · ↑ for parent";
+      ui.status.textContent = "Click Hide to confirm · ↑/↓ depth";
     } else {
       ui.status.textContent = "Click an item to hide · Shift+Click instant";
     }
@@ -969,11 +1229,22 @@
 
     const w = Math.round(rect.width);
     const h = Math.round(rect.height);
-    ui.tagBadge.textContent = `${getCompactTagString(el)} · ${w}×${h}`;
-    ui.tagBadge.classList.toggle("is-inside", rect.top < 28);
+    const parent = el.parentElement;
+    if (parent && !isForbiddenTarget(parent)) {
+      ui.crumbParent.textContent = getCompactTagString(parent);
+      ui.crumbParent.style.display = "";
+      ui.crumbSep.style.display = "";
+    } else {
+      ui.crumbParent.textContent = "";
+      ui.crumbParent.style.display = "none";
+      ui.crumbSep.style.display = "none";
+    }
+    ui.crumbTarget.textContent = getCompactTagString(el);
+    ui.crumbDim.textContent = `${w}×${h}`;
+    ui.tagBadge.classList.toggle("is-inside", rect.top < 32);
 
     if (isLocked) {
-      const cx = Math.max(86, Math.min(window.innerWidth - 86, rect.left + rect.width / 2));
+      const cx = Math.max(96, Math.min(window.innerWidth - 96, rect.left + rect.width / 2));
       const cy = Math.max(72, Math.min(window.innerHeight - 36, rect.top + rect.height / 2));
       ui.confirmPill.style.display = "inline-flex";
       ui.confirmPill.style.left = `${cx}px`;
@@ -985,6 +1256,7 @@
 
   function clearLockedSelection() {
     lockedEl = null;
+    selectionHistory.length = 0;
     if (hoveredEl && hoveredEl.isConnected) {
       positionHighlight(hoveredEl, false);
     } else if (ui) {
@@ -998,7 +1270,20 @@
     if (!lockedEl) return;
     const parent = lockedEl.parentElement;
     if (!parent || isForbiddenTarget(parent)) return;
+    selectionHistory.push(lockedEl);
     lockedEl = parent;
+    positionHighlight(lockedEl, true);
+    updateToolbarState();
+  }
+
+  function selectChildElement() {
+    if (!lockedEl || selectionHistory.length === 0) return;
+    const prev = selectionHistory.pop();
+    if (!prev || !prev.isConnected || isForbiddenTarget(prev)) {
+      updateToolbarState();
+      return;
+    }
+    lockedEl = prev;
     positionHighlight(lockedEl, true);
     updateToolbarState();
   }
@@ -1008,6 +1293,7 @@
   // ---------------------------------------------------------------------------
 
   function triggerDissolveAnimation(rect) {
+    if (prefersReducedMotion()) return;
     ensureShadowUI();
     if (!animCanvas) return;
 
@@ -1256,6 +1542,7 @@
 
     lockedEl = null;
     hoveredEl = null;
+    selectionHistory.length = 0;
     if (ui) {
       ui.highlight.style.display = "none";
       ui.confirmPill.style.display = "none";
@@ -1299,6 +1586,9 @@
   }
 
   async function removeRuleBySelector(selector) {
+    if (peekSelector === selector) {
+      clearPeekOverlay();
+    }
     manualRules = manualRules.filter((r) => r.selector !== selector);
     applyManualHideStyle();
     if (manualRules.length === 0 && countAutoHidden() === 0) {
@@ -1329,6 +1619,7 @@
   }
 
   async function showAllHidden() {
+    clearPeekOverlay();
     manualRules = [];
     undoStack.length = 0;
     autoHidePausedForSession = true;
@@ -1389,6 +1680,7 @@
       return;
     }
 
+    selectionHistory.length = 0;
     lockedEl = target;
     hoveredEl = target;
     positionHighlight(lockedEl, true);
@@ -1425,6 +1717,13 @@
       e.preventDefault();
       e.stopPropagation();
       selectParentElement();
+      return;
+    }
+
+    if (e.key === "ArrowDown" && lockedEl) {
+      e.preventDefault();
+      e.stopPropagation();
+      selectChildElement();
       return;
     }
 
@@ -1466,9 +1765,11 @@
   function startPicker() {
     if (pickerActive) return;
     hideUndoToast();
+    clearPeekOverlay();
     pickerActive = true;
     hoveredEl = null;
     lockedEl = null;
+    selectionHistory.length = 0;
 
     ensureShadowUI();
     ui.shield.classList.add("is-active");
@@ -1496,6 +1797,7 @@
     pickerActive = false;
     hoveredEl = null;
     lockedEl = null;
+    selectionHistory.length = 0;
     syncDocumentGuardAttrs();
 
     if (window.__dcPickerGuard) {
@@ -2116,6 +2418,18 @@
       return true;
     }
 
+    if (message.type === "PEEK_RULE") {
+      showPeekOverlay(message.selector || "");
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (message.type === "CLEAR_PEEK") {
+      clearPeekOverlay();
+      sendResponse({ ok: true });
+      return false;
+    }
+
     return false;
   });
 
@@ -2223,44 +2537,59 @@
       }
 
       .panel {
-        --bg: rgba(245, 245, 247, 0.86);
-        --surface: rgba(255, 255, 255, 0.78);
-        --surface-muted: rgba(0, 0, 0, 0.045);
-        --text: #1d1d1f;
-        --text-secondary: #6e6e73;
-        --border: rgba(0, 0, 0, 0.09);
-        --panel-border: rgba(255, 255, 255, 0.65);
+        --bg: rgba(244, 246, 250, 0.88);
+        --surface: rgba(255, 255, 255, 0.82);
+        --surface-muted: rgba(15, 23, 42, 0.048);
+        --surface-hover: rgba(15, 23, 42, 0.08);
+        --text: #14171f;
+        --text-secondary: #646a78;
+        --border: rgba(15, 23, 42, 0.09);
+        --panel-border: rgba(255, 255, 255, 0.72);
+        --specular: inset 0 1px 0 rgba(255, 255, 255, 0.85);
         --accent: #0a84ff;
         --accent-hover: #0070e0;
         --accent-soft: rgba(10, 132, 255, 0.14);
         --success: #28b44c;
         --success-soft: rgba(40, 180, 76, 0.15);
-        --warning: #ff9f0a;
-        --warning-soft: rgba(255, 159, 10, 0.16);
+        --warning: #d97706;
+        --warning-soft: rgba(245, 158, 11, 0.16);
         --danger: #ff3b30;
         --danger-soft: rgba(255, 59, 48, 0.13);
-        --switch-off: rgba(120, 120, 128, 0.28);
-        --scrollbar-thumb: rgba(0, 0, 0, 0.22);
+        --violet: #7c3aed;
+        --violet-soft: rgba(124, 58, 237, 0.14);
+        --cat-cookies: #d97706;
+        --cat-cookies-soft: rgba(245, 158, 11, 0.16);
+        --cat-modals: #6366f1;
+        --cat-modals-soft: rgba(99, 102, 241, 0.15);
+        --cat-promos: #e11d48;
+        --cat-promos-soft: rgba(244, 63, 94, 0.14);
+        --cat-widgets: #059669;
+        --cat-widgets-soft: rgba(16, 185, 129, 0.15);
+        --cat-redirects: #7c3aed;
+        --cat-redirects-soft: rgba(139, 92, 246, 0.15);
+        --switch-off: rgba(120, 120, 128, 0.3);
+        --scrollbar-thumb: rgba(15, 23, 42, 0.22);
 
         position: fixed;
         top: 14px;
         right: 16px;
-        width: 332px;
+        width: 340px;
         max-height: calc(100vh - 28px);
         overflow-y: auto;
         padding: 13px;
         display: flex;
         flex-direction: column;
         gap: 10px;
-        border-radius: 18px;
+        border-radius: 20px;
         background: var(--bg);
         backdrop-filter: blur(26px) saturate(180%);
         -webkit-backdrop-filter: blur(26px) saturate(180%);
         border: 1px solid var(--panel-border);
         box-shadow:
-          0 24px 60px rgba(0, 0, 0, 0.24),
-          0 4px 16px rgba(0, 0, 0, 0.1),
-          0 0 0 0.5px rgba(0, 0, 0, 0.12);
+          0 24px 60px rgba(15, 23, 42, 0.22),
+          0 4px 16px rgba(15, 23, 42, 0.1),
+          0 0 0 0.5px rgba(15, 23, 42, 0.12),
+          var(--specular);
         color: var(--text);
         font-family: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
         font-size: 12.5px;
@@ -2283,28 +2612,43 @@
 
       @media (prefers-color-scheme: dark) {
         .panel {
-          --bg: rgba(28, 28, 30, 0.84);
-          --surface: rgba(44, 44, 46, 0.72);
-          --surface-muted: rgba(255, 255, 255, 0.06);
-          --text: #f5f5f7;
-          --text-secondary: #a1a1a6;
+          --bg: rgba(24, 25, 30, 0.86);
+          --surface: rgba(40, 42, 50, 0.76);
+          --surface-muted: rgba(255, 255, 255, 0.065);
+          --surface-hover: rgba(255, 255, 255, 0.105);
+          --text: #f5f7fa;
+          --text-secondary: #9ea4b3;
           --border: rgba(255, 255, 255, 0.1);
           --panel-border: rgba(255, 255, 255, 0.14);
+          --specular: inset 0 1px 0 rgba(255, 255, 255, 0.14);
           --accent: #0a84ff;
           --accent-hover: #2d96ff;
           --accent-soft: rgba(10, 132, 255, 0.24);
           --success: #32d74b;
           --success-soft: rgba(50, 215, 75, 0.18);
-          --warning: #ffd60a;
-          --warning-soft: rgba(255, 214, 10, 0.16);
+          --warning: #fbbf24;
+          --warning-soft: rgba(251, 191, 36, 0.16);
           --danger: #ff453a;
           --danger-soft: rgba(255, 69, 58, 0.2);
-          --switch-off: rgba(120, 120, 128, 0.4);
+          --violet: #a78bfa;
+          --violet-soft: rgba(167, 139, 250, 0.18);
+          --cat-cookies: #fbbf24;
+          --cat-cookies-soft: rgba(251, 191, 36, 0.17);
+          --cat-modals: #818cf8;
+          --cat-modals-soft: rgba(129, 140, 248, 0.18);
+          --cat-promos: #fb7185;
+          --cat-promos-soft: rgba(251, 113, 133, 0.18);
+          --cat-widgets: #34d399;
+          --cat-widgets-soft: rgba(52, 211, 153, 0.17);
+          --cat-redirects: #a78bfa;
+          --cat-redirects-soft: rgba(167, 139, 250, 0.18);
+          --switch-off: rgba(142, 142, 152, 0.4);
           --scrollbar-thumb: rgba(255, 255, 255, 0.22);
           box-shadow:
-            0 28px 68px rgba(0, 0, 0, 0.55),
-            0 6px 20px rgba(0, 0, 0, 0.35),
-            0 0 0 0.5px rgba(255, 255, 255, 0.08);
+            0 28px 68px rgba(0, 0, 0, 0.56),
+            0 6px 20px rgba(0, 0, 0, 0.36),
+            0 0 0 0.5px rgba(255, 255, 255, 0.08),
+            var(--specular);
         }
       }
 
@@ -2327,7 +2671,8 @@
       button:focus-visible,
       input:focus-visible,
       summary:focus-visible,
-      .switch input:focus-visible + .slider {
+      .switch input:focus-visible + .slider,
+      .check-row:has(input:focus-visible) {
         outline: 2px solid var(--accent);
         outline-offset: 2px;
       }
@@ -2347,11 +2692,11 @@
       }
 
       .brand-icon {
-        width: 28px;
-        height: 28px;
-        border-radius: 7px;
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
         flex-shrink: 0;
-        box-shadow: 0 2px 8px rgba(10, 132, 255, 0.32);
+        box-shadow: 0 3px 10px rgba(10, 132, 255, 0.34);
       }
 
       .brand-text {
@@ -2361,15 +2706,45 @@
       .title {
         margin: 0;
         font-size: 13.5px;
-        font-weight: 600;
+        font-weight: 650;
         letter-spacing: -0.02em;
         line-height: 1.2;
         color: var(--text);
       }
 
+      .host-row {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        margin-top: 2px;
+        min-width: 0;
+      }
+
+      .site-badge {
+        width: 14px;
+        height: 14px;
+        border-radius: 4px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 9px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        overflow: hidden;
+      }
+
+      .site-badge img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+
       .hostname {
         display: block;
-        max-width: 150px;
+        max-width: 145px;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -2387,15 +2762,28 @@
       }
 
       .status-pill {
+        appearance: none;
+        border: 1px solid var(--border);
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        padding: 3px 9px;
+        gap: 5px;
+        padding: 4px 9px;
         border-radius: 999px;
+        font-family: inherit;
         font-size: 10.5px;
         font-weight: 600;
         background: var(--surface-muted);
         color: var(--text-secondary);
+        cursor: pointer;
+        transition: background 180ms ease, color 180ms ease, border-color 180ms ease, transform 80ms ease;
+      }
+
+      .status-pill:hover {
+        filter: brightness(0.96);
+      }
+
+      .status-pill:active {
+        transform: scale(0.96);
       }
 
       .status-dot {
@@ -2410,7 +2798,7 @@
       .status-pill.is-active {
         background: var(--success-soft);
         color: var(--success);
-        box-shadow: 0 0 0 1px rgba(50, 215, 75, 0.22);
+        border-color: rgba(40, 180, 76, 0.28);
       }
 
       .status-pill.is-active .status-dot {
@@ -2456,6 +2844,7 @@
       .status-pill.is-paused {
         background: var(--warning-soft);
         color: var(--warning);
+        border-color: rgba(245, 158, 11, 0.3);
       }
 
       .close-btn {
@@ -2463,8 +2852,8 @@
         border: none;
         background: var(--surface-muted);
         color: var(--text-secondary);
-        width: 22px;
-        height: 22px;
+        width: 24px;
+        height: 24px;
         border-radius: 999px;
         font-family: inherit;
         font-size: 14px;
@@ -2481,33 +2870,83 @@
         color: var(--text);
       }
 
+      .metrics-strip {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 7px;
+      }
+
+      .metric-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 7px 6px;
+        text-align: center;
+        box-shadow: var(--specular);
+      }
+
+      .metric-value {
+        font-size: 16px;
+        font-weight: 700;
+        line-height: 1.15;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.02em;
+      }
+
+      .metric-value.is-manual {
+        color: var(--accent);
+      }
+
+      .metric-value.is-auto {
+        color: var(--success);
+      }
+
+      .metric-value.is-blocked {
+        color: var(--violet);
+      }
+
+      .metric-label {
+        font-size: 10.5px;
+        font-weight: 500;
+        color: var(--text-secondary);
+        margin-top: 2px;
+      }
+
       .actions-section {
         display: flex;
         flex-direction: column;
         gap: 7px;
       }
 
+      .actions-row {
+        display: flex;
+        align-items: stretch;
+        gap: 7px;
+      }
+
       .primary-btn {
         appearance: none;
-        width: 100%;
+        flex: 1;
+        min-width: 0;
         border: none;
         border-radius: 11px;
         padding: 10px 12px;
-        background: var(--accent);
+        background: linear-gradient(180deg, #1b8eff 0%, #0075eb 100%);
         color: #ffffff;
         font-family: inherit;
-        font-size: 13px;
+        font-size: 12.8px;
         font-weight: 600;
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 6px;
         cursor: pointer;
-        box-shadow: 0 2px 10px rgba(10, 132, 255, 0.3);
-        transition: background 120ms ease, transform 80ms ease;
+        box-shadow: 0 4px 14px rgba(10, 132, 255, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+        transition: filter 120ms ease, transform 80ms ease;
       }
 
       .primary-btn:hover {
-        background: var(--accent-hover);
+        filter: brightness(1.05);
       }
 
       .primary-btn:active {
@@ -2519,6 +2958,25 @@
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
       }
 
+      .btn-main {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .btn-icon {
+        width: 14px;
+        height: 14px;
+        flex-shrink: 0;
+      }
+
+      .btn-label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
       .shortcut-hint {
         font-family: inherit;
         font-size: 10px;
@@ -2527,32 +2985,39 @@
         border-radius: 5px;
         background: rgba(255, 255, 255, 0.22);
         color: rgba(255, 255, 255, 0.95);
+        flex-shrink: 0;
       }
 
-      .secondary-btn {
+      .reset-btn {
         appearance: none;
-        width: 100%;
         border: 1px solid var(--border);
         border-radius: 11px;
-        padding: 8px 12px;
+        padding: 0 11px;
         background: var(--surface);
         color: var(--accent);
         font-family: inherit;
-        font-size: 12.5px;
+        font-size: 12px;
         font-weight: 600;
         cursor: pointer;
+        flex-shrink: 0;
+        box-shadow: var(--specular);
         transition: background 120ms ease, transform 80ms ease;
       }
 
-      .secondary-btn:hover {
+      .reset-btn:hover {
         background: var(--accent-soft);
+      }
+
+      .reset-btn:active {
+        transform: scale(0.97);
       }
 
       .card {
         background: var(--surface);
         border: 1px solid var(--border);
-        border-radius: 13px;
+        border-radius: 14px;
         padding: 10px 11px;
+        box-shadow: var(--specular);
       }
 
       .setting-row {
@@ -2597,7 +3062,7 @@
         display: grid;
         grid-template-rows: 0fr;
         opacity: 0;
-        transition: grid-template-rows 220ms ease, opacity 180ms ease;
+        transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
       }
 
       .auto-details-wrap.is-open {
@@ -2612,14 +3077,19 @@
       .switch {
         position: relative;
         display: inline-block;
-        width: 40px;
-        height: 24px;
+        width: 38px;
+        height: 22px;
         flex-shrink: 0;
       }
 
       .switch.small {
-        width: 34px;
-        height: 20px;
+        width: 32px;
+        height: 18px;
+      }
+
+      .switch.micro {
+        width: 28px;
+        height: 16px;
       }
 
       .switch input {
@@ -2640,19 +3110,24 @@
       .slider::before {
         content: "";
         position: absolute;
-        width: 18px;
-        height: 18px;
+        width: 16px;
+        height: 16px;
         left: 3px;
         top: 3px;
         background: #ffffff;
         border-radius: 50%;
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-        transition: transform 160ms ease;
+        transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
       }
 
       .switch.small .slider::before {
-        width: 14px;
-        height: 14px;
+        width: 12px;
+        height: 12px;
+      }
+
+      .switch.micro .slider::before {
+        width: 10px;
+        height: 10px;
       }
 
       .switch input:checked + .slider {
@@ -2667,52 +3142,86 @@
         transform: translateX(14px);
       }
 
+      .switch.micro input:checked + .slider::before {
+        transform: translateX(12px);
+      }
+
       .categories {
         display: flex;
         flex-direction: column;
-        gap: 6px;
+        gap: 5px;
       }
 
       .check-row {
+        position: relative;
         display: flex;
         align-items: center;
-        gap: 7px;
+        gap: 8px;
+        padding: 5px 7px;
+        border-radius: 10px;
+        background: var(--surface-muted);
         font-size: 12px;
+        font-weight: 500;
         color: var(--text);
         cursor: pointer;
         user-select: none;
-        padding: 1px 0;
+        transition: background 140ms ease, opacity 140ms ease;
       }
 
-      .check-row input[type="checkbox"],
-      .sub-check-row input[type="checkbox"] {
-        accent-color: var(--accent);
-        width: 14px;
-        height: 14px;
-        margin: 0;
-        cursor: pointer;
+      .check-row:hover {
+        background: var(--surface-hover);
+      }
+
+      .check-row input[type="checkbox"] {
+        position: absolute;
+        opacity: 0;
+        width: 0;
+        height: 0;
+        pointer-events: none;
+      }
+
+      .check-row:has(input:not(:checked)) {
+        opacity: 0.56;
+      }
+
+      .cat-badge {
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         flex-shrink: 0;
       }
 
-      .sub-check-row {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        font-size: 11px;
-        color: var(--text-secondary);
-        cursor: pointer;
-        user-select: none;
-        margin: -2px 0 2px 21px;
-        padding: 3px 7px;
-        border-radius: 7px;
-        background: var(--surface-muted);
+      .cat-badge.is-cookies {
+        background: var(--cat-cookies-soft);
+        color: var(--cat-cookies);
+      }
+
+      .cat-badge.is-modals {
+        background: var(--cat-modals-soft);
+        color: var(--cat-modals);
+      }
+
+      .cat-badge.is-promos {
+        background: var(--cat-promos-soft);
+        color: var(--cat-promos);
+      }
+
+      .cat-badge.is-widgets {
+        background: var(--cat-widgets-soft);
+        color: var(--cat-widgets);
+      }
+
+      .cat-badge.is-redirects {
+        background: var(--cat-redirects-soft);
+        color: var(--cat-redirects);
       }
 
       .cat-icon {
-        width: 14px;
-        height: 14px;
-        color: var(--text-secondary);
-        flex-shrink: 0;
+        width: 13.5px;
+        height: 13.5px;
       }
 
       .cat-label {
@@ -2725,38 +3234,127 @@
 
       .cat-count {
         font-size: 10px;
-        font-weight: 600;
+        font-weight: 700;
         font-variant-numeric: tabular-nums;
-        color: var(--accent);
-        background: var(--accent-soft);
         padding: 1px 6px;
         border-radius: 999px;
         flex-shrink: 0;
       }
 
-      .section-header {
+      .cat-count.is-cookies {
+        background: var(--cat-cookies-soft);
+        color: var(--cat-cookies);
+      }
+
+      .cat-count.is-modals {
+        background: var(--cat-modals-soft);
+        color: var(--cat-modals);
+      }
+
+      .cat-count.is-promos {
+        background: var(--cat-promos-soft);
+        color: var(--cat-promos);
+      }
+
+      .cat-count.is-widgets {
+        background: var(--cat-widgets-soft);
+        color: var(--cat-widgets);
+      }
+
+      .cat-count.is-redirects {
+        background: var(--cat-redirects-soft);
+        color: var(--cat-redirects);
+      }
+
+      .cat-check {
+        width: 16px;
+        height: 16px;
+        border-radius: 999px;
+        border: 1.5px solid var(--switch-off);
+        background: transparent;
+        color: #ffffff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        transition: background 140ms ease, border-color 140ms ease;
+      }
+
+      .cat-check svg {
+        width: 10px;
+        height: 10px;
+        opacity: 0;
+        transform: scale(0.7);
+        transition: opacity 120ms ease, transform 120ms ease;
+      }
+
+      .check-row input:checked ~ .cat-check {
+        background: var(--accent);
+        border-color: var(--accent);
+      }
+
+      .check-row input:checked ~ .cat-check svg {
+        opacity: 1;
+        transform: scale(1);
+      }
+
+      .sub-check-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 8px;
+        font-size: 11px;
+        color: var(--text-secondary);
+        margin: -1px 0 2px 30px;
+        padding: 4px 8px;
+        border-radius: 8px;
+        background: var(--surface-muted);
+      }
+
+      .sub-check-label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .section-header {
+        display: flex;
+        align-items: center;
+        gap: 6px;
         margin-bottom: 7px;
       }
 
       .section-title {
         font-size: 10px;
-        font-weight: 600;
+        font-weight: 650;
         text-transform: uppercase;
         letter-spacing: 0.06em;
         color: var(--text-secondary);
       }
 
+      .section-hint {
+        margin-left: auto;
+        font-size: 10.5px;
+        color: var(--text-secondary);
+      }
+
       .count-pill {
         font-size: 10px;
-        font-weight: 600;
+        font-weight: 650;
         font-variant-numeric: tabular-nums;
         color: var(--accent);
         background: var(--accent-soft);
         padding: 1px 7px;
         border-radius: 999px;
+      }
+
+      .section-header .count-pill {
+        margin-left: auto;
+      }
+
+      .section-hint:not([hidden]) + .count-pill {
+        margin-left: 0;
       }
 
       .empty-state {
@@ -2795,7 +3393,7 @@
 
       .group {
         border: 1px solid var(--border);
-        border-radius: 9px;
+        border-radius: 10px;
         padding: 5px 7px;
         background: var(--surface-muted);
       }
@@ -2819,7 +3417,8 @@
 
       .group-count {
         font-size: 10px;
-        font-weight: 600;
+        font-weight: 650;
+        font-variant-numeric: tabular-nums;
         color: var(--text-secondary);
         background: var(--surface);
         padding: 0 6px;
@@ -2831,7 +3430,7 @@
         flex-direction: column;
         gap: 5px;
         margin-top: 6px;
-        max-height: 130px;
+        max-height: 146px;
         overflow-y: auto;
       }
 
@@ -2843,8 +3442,13 @@
         padding: 6px 8px;
         background: var(--surface);
         border: 1px solid var(--border);
-        border-radius: 8px;
-        transition: opacity 160ms ease, transform 160ms ease;
+        border-radius: 9px;
+        transition: opacity 160ms ease, transform 160ms ease, border-color 140ms ease, box-shadow 140ms ease;
+      }
+
+      .hidden-item.is-peekable:hover {
+        border-color: rgba(10, 132, 255, 0.45);
+        box-shadow: 0 0 0 2px var(--accent-soft);
       }
 
       .hidden-item.is-removing {
@@ -2852,30 +3456,59 @@
         transform: translateX(8px);
       }
 
+      .hidden-item-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--accent);
+        flex-shrink: 0;
+      }
+
+      .hidden-item-dot.is-auto {
+        background: var(--success);
+      }
+
+      .hidden-item-dot.is-redirect {
+        background: var(--violet);
+      }
+
+      .hidden-item-info {
+        flex: 1;
+        min-width: 0;
+      }
+
       .hidden-item-label {
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        font-size: 12px;
+        font-size: 11.8px;
+        font-weight: 500;
         color: var(--text);
       }
 
       .hidden-item-sub {
-        font-size: 10.5px;
+        font-size: 10.2px;
         color: var(--text-secondary);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .hidden-item-sub.is-selector {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       }
 
       .restore-btn {
         appearance: none;
         border: none;
-        background: transparent;
-        color: var(--text-secondary);
+        background: var(--accent-soft);
+        color: var(--accent);
         font-family: inherit;
-        font-size: 11.5px;
+        font-size: 10.8px;
         font-weight: 600;
-        padding: 2px 6px;
-        border-radius: 6px;
+        padding: 3px 8px;
+        border-radius: 7px;
         cursor: pointer;
         flex-shrink: 0;
         transition: background 120ms ease, color 120ms ease;
@@ -2891,6 +3524,16 @@
         color: var(--text-secondary);
         text-align: center;
         line-height: 1.35;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+        }
       }
     `;
 
@@ -2911,38 +3554,64 @@
     panel.innerHTML = `
       <header class="header">
         <div class="brand">
-          <img class="brand-icon" src="${iconUrl}" alt="" width="28" height="28">
+          <img class="brand-icon" src="${iconUrl}" alt="" width="30" height="30">
           <div class="brand-text">
             <h1 class="title">Distraction Control</h1>
-            <span class="hostname" id="dc-host"></span>
+            <div class="host-row">
+              <span class="site-badge" id="dc-site-badge"></span>
+              <span class="hostname" id="dc-host"></span>
+            </div>
           </div>
         </div>
         <div class="header-right">
-          <span class="status-pill" id="dc-status-pill">
+          <button type="button" class="status-pill" id="dc-status-pill" title="Click to toggle Auto-Hide on this site">
             <span class="status-dot"></span>
             <span id="dc-status-text">Off</span>
-          </span>
+          </button>
           <button type="button" class="close-btn" id="dc-close-btn" title="Close (Esc)" aria-label="Close">×</button>
         </div>
       </header>
 
+      <section class="metrics-strip" aria-label="Page protection summary">
+        <div class="metric-card">
+          <div class="metric-value is-manual" id="dc-metric-manual">0</div>
+          <div class="metric-label">Manual</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value is-auto" id="dc-metric-auto">0</div>
+          <div class="metric-label">Auto-hidden</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value is-blocked" id="dc-metric-blocked">0</div>
+          <div class="metric-label">Redirects</div>
+        </div>
+      </section>
+
       <section class="actions-section">
-        <button type="button" class="primary-btn" id="dc-picker-btn">
-          <span id="dc-picker-label">Hide Distracting Items</span>
-          <kbd class="shortcut-hint">Alt+Shift+H</kbd>
-        </button>
-        <button type="button" class="secondary-btn" id="dc-show-all-btn" hidden>
-          Show Hidden Items (<span id="dc-total-restorable">0</span>)
-        </button>
+        <div class="actions-row">
+          <button type="button" class="primary-btn" id="dc-picker-btn">
+            <span class="btn-main">
+              <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="8.5"/>
+                <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>
+              </svg>
+              <span class="btn-label" id="dc-picker-label">Hide Distracting Items</span>
+            </span>
+            <kbd class="shortcut-hint">Alt+⇧+H</kbd>
+          </button>
+          <button type="button" class="reset-btn" id="dc-show-all-btn" hidden title="Restore all hidden items on this page">
+            Reset (<span id="dc-total-restorable">0</span>)
+          </button>
+        </div>
       </section>
 
       <section class="card">
         <div class="setting-row">
           <div>
-            <div class="setting-title">Auto-Hide Popups</div>
-            <div class="setting-subtitle">Automatically dismiss common overlays</div>
+            <div class="setting-title">Auto-Hide Shield</div>
+            <div class="setting-subtitle">Zero-delay overlay &amp; redirect defense</div>
           </div>
-          <label class="switch" aria-label="Toggle Auto-Hide Popups">
+          <label class="switch" aria-label="Toggle Auto-Hide Shield">
             <input type="checkbox" id="dc-auto-global">
             <span class="slider"></span>
           </label>
@@ -2960,61 +3629,89 @@
             </div>
 
             <div class="categories">
-              <label class="check-row">
+              <label class="check-row" data-cat="cookies">
                 <input type="checkbox" id="dc-cat-cookies" checked>
-                <svg class="cat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M13.5 8a5.5 5.5 0 1 1-5.5-5.5 2.2 2.2 0 0 0 2.5 2.5 2.2 2.2 0 0 0 3 3Z"/>
-                  <circle cx="6.2" cy="7.2" r="0.7" fill="currentColor" stroke="none"/>
-                  <circle cx="9" cy="10" r="0.7" fill="currentColor" stroke="none"/>
-                  <circle cx="6.5" cy="10.8" r="0.6" fill="currentColor" stroke="none"/>
-                </svg>
+                <span class="cat-badge is-cookies" aria-hidden="true">
+                  <svg class="cat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M13.5 8a5.5 5.5 0 1 1-5.5-5.5 2.2 2.2 0 0 0 2.5 2.5 2.2 2.2 0 0 0 3 3Z"/>
+                    <circle cx="6.2" cy="7.2" r="0.7" fill="currentColor" stroke="none"/>
+                    <circle cx="9" cy="10" r="0.7" fill="currentColor" stroke="none"/>
+                    <circle cx="6.5" cy="10.8" r="0.6" fill="currentColor" stroke="none"/>
+                  </svg>
+                </span>
                 <span class="cat-label">Cookie banners</span>
-                <span class="cat-count" id="dc-cnt-cookies" hidden>0</span>
+                <span class="cat-count is-cookies" id="dc-cnt-cookies" hidden>0</span>
+                <span class="cat-check" aria-hidden="true">
+                  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2 4.8 8.5 9.5 3.8"/></svg>
+                </span>
               </label>
 
-              <label class="sub-check-row" id="dc-prefer-reject-row">
-                <input type="checkbox" id="dc-prefer-reject">
-                <span>Prefer “Reject All” before hiding</span>
-              </label>
+              <div class="sub-check-row" id="dc-prefer-reject-row">
+                <span class="sub-check-label">Prefer “Reject All” before hiding</span>
+                <label class="switch micro" aria-label="Prefer Reject All before hiding cookie banners">
+                  <input type="checkbox" id="dc-prefer-reject">
+                  <span class="slider"></span>
+                </label>
+              </div>
 
-              <label class="check-row">
+              <label class="check-row" data-cat="modals">
                 <input type="checkbox" id="dc-cat-modals" checked>
-                <svg class="cat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="2" y="3" width="12" height="10" rx="2"/>
-                  <path d="M2 6h12"/>
-                  <path d="M6.5 9.5h3"/>
-                </svg>
-                <span class="cat-label">Newsletter &amp; modal popups</span>
-                <span class="cat-count" id="dc-cnt-modals" hidden>0</span>
+                <span class="cat-badge is-modals" aria-hidden="true">
+                  <svg class="cat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="2" y="3" width="12" height="10" rx="2"/>
+                    <path d="M2 6h12"/>
+                    <path d="M6.5 9.5h3"/>
+                  </svg>
+                </span>
+                <span class="cat-label">Newsletters &amp; modals</span>
+                <span class="cat-count is-modals" id="dc-cnt-modals" hidden>0</span>
+                <span class="cat-check" aria-hidden="true">
+                  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2 4.8 8.5 9.5 3.8"/></svg>
+                </span>
               </label>
 
-              <label class="check-row">
+              <label class="check-row" data-cat="promos">
                 <input type="checkbox" id="dc-cat-promos" checked>
-                <svg class="cat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="4.5" y="1.8" width="7" height="12.4" rx="1.6"/>
-                  <path d="M7.2 11.8h1.6"/>
-                </svg>
-                <span class="cat-label">Floating promos &amp; app banners</span>
-                <span class="cat-count" id="dc-cnt-promos" hidden>0</span>
+                <span class="cat-badge is-promos" aria-hidden="true">
+                  <svg class="cat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="4.5" y="1.8" width="7" height="12.4" rx="1.6"/>
+                    <path d="M7.2 11.8h1.6"/>
+                  </svg>
+                </span>
+                <span class="cat-label">Floating promos &amp; apps</span>
+                <span class="cat-count is-promos" id="dc-cnt-promos" hidden>0</span>
+                <span class="cat-check" aria-hidden="true">
+                  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2 4.8 8.5 9.5 3.8"/></svg>
+                </span>
               </label>
 
-              <label class="check-row">
+              <label class="check-row" data-cat="widgets">
                 <input type="checkbox" id="dc-cat-widgets" checked>
-                <svg class="cat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M3 3.5h10a1.5 1.5 0 0 1 1.5 1.5v5.5A1.5 1.5 0 0 1 13 12H7.2L4 14v-2H3a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 3 3.5Z"/>
-                </svg>
+                <span class="cat-badge is-widgets" aria-hidden="true">
+                  <svg class="cat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 3.5h10a1.5 1.5 0 0 1 1.5 1.5v5.5A1.5 1.5 0 0 1 13 12H7.2L4 14v-2H3a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 3 3.5Z"/>
+                  </svg>
+                </span>
                 <span class="cat-label">Chat widgets</span>
-                <span class="cat-count" id="dc-cnt-widgets" hidden>0</span>
+                <span class="cat-count is-widgets" id="dc-cnt-widgets" hidden>0</span>
+                <span class="cat-check" aria-hidden="true">
+                  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2 4.8 8.5 9.5 3.8"/></svg>
+                </span>
               </label>
 
-              <label class="check-row">
+              <label class="check-row" data-cat="redirects">
                 <input type="checkbox" id="dc-cat-redirects" checked>
-                <svg class="cat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M8 1.8 13 3.8v3.9c0 3.2-2.1 5.6-5 6.5-2.9-.9-5-3.3-5-6.5V3.8L8 1.8Z"/>
-                  <path d="m6 6 4 4"/>
-                </svg>
-                <span class="cat-label">Block ad redirects (new tabs)</span>
-                <span class="cat-count" id="dc-cnt-redirects" hidden>0</span>
+                <span class="cat-badge is-redirects" aria-hidden="true">
+                  <svg class="cat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M8 1.8 13 3.8v3.9c0 3.2-2.1 5.6-5 6.5-2.9-.9-5-3.3-5-6.5V3.8L8 1.8Z"/>
+                    <path d="m6 6 4 4"/>
+                  </svg>
+                </span>
+                <span class="cat-label">Ad redirects (new tabs)</span>
+                <span class="cat-count is-redirects" id="dc-cnt-redirects" hidden>0</span>
+                <span class="cat-check" aria-hidden="true">
+                  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2 4.8 8.5 9.5 3.8"/></svg>
+                </span>
               </label>
             </div>
           </div>
@@ -3024,6 +3721,7 @@
       <section class="card">
         <div class="section-header">
           <span class="section-title">Hidden on this site</span>
+          <span class="section-hint" id="dc-peek-hint" hidden>Hover to peek</span>
           <span class="count-pill" id="dc-list-count">0</span>
         </div>
 
@@ -3056,7 +3754,7 @@
       </section>
 
       <footer class="footer">
-        Click to select, then click <strong>Hide</strong>. Shift+Click hides instantly.
+        Click to select · <strong>↑/↓</strong> adjust depth · <strong>Shift+Click</strong> instant
       </footer>
     `;
 
@@ -3066,10 +3764,14 @@
     const q = (id) => panelShadow.getElementById(id);
     panelEls = {
       panel,
+      siteBadge: q("dc-site-badge"),
       host: q("dc-host"),
       statusPill: q("dc-status-pill"),
       statusText: q("dc-status-text"),
       closeBtn: q("dc-close-btn"),
+      metricManual: q("dc-metric-manual"),
+      metricAuto: q("dc-metric-auto"),
+      metricBlocked: q("dc-metric-blocked"),
       pickerBtn: q("dc-picker-btn"),
       pickerLabel: q("dc-picker-label"),
       showAllBtn: q("dc-show-all-btn"),
@@ -3090,6 +3792,7 @@
       cntPromos: q("dc-cnt-promos"),
       cntWidgets: q("dc-cnt-widgets"),
       cntRedirects: q("dc-cnt-redirects"),
+      peekHint: q("dc-peek-hint"),
       listCount: q("dc-list-count"),
       emptyState: q("dc-empty-state"),
       hiddenGroups: q("dc-hidden-groups"),
@@ -3104,9 +3807,45 @@
     panelEls.host.textContent = HOSTNAME;
     panelEls.siteHost.textContent = HOSTNAME;
 
+    // Populate site favicon or crisp initial letter badge
+    const fallbackLetter = HOSTNAME.replace(/^www\./i, "").charAt(0).toUpperCase() || "•";
+    const iconLink = document.querySelector('link[rel~="icon"], link[rel="shortcut icon"]');
+    if (iconLink && iconLink.href && /^https?:\/\//i.test(iconLink.href)) {
+      const favImg = document.createElement("img");
+      favImg.src = iconLink.href;
+      favImg.alt = "";
+      favImg.addEventListener("error", () => {
+        panelEls.siteBadge.textContent = fallbackLetter;
+      });
+      panelEls.siteBadge.appendChild(favImg);
+    } else {
+      panelEls.siteBadge.textContent = fallbackLetter;
+    }
+
     panelEls.closeBtn.addEventListener("click", () => closeFloatingPanel());
 
+    panelEls.statusPill.addEventListener("click", () => {
+      if (!settings.autoHideEnabled) {
+        settings.autoHideEnabled = true;
+        delete settings.disabledAutoHideSites[HOSTNAME];
+      } else if (settings.disabledAutoHideSites[HOSTNAME]) {
+        delete settings.disabledAutoHideSites[HOSTNAME];
+      } else {
+        settings.disabledAutoHideSites[HOSTNAME] = true;
+      }
+      autoHidePausedForSession = false;
+      saveSettingsFromPanel();
+      if (isAutoHideActiveOnSite()) {
+        runAutoHide();
+        ensureMutationObserver();
+      } else {
+        restoreAutoHiddenElements();
+      }
+      renderFloatingPanel();
+    });
+
     panelEls.pickerBtn.addEventListener("click", () => {
+      clearPeekOverlay();
       if (pickerActive) {
         stopPicker();
         renderFloatingPanel();
@@ -3117,6 +3856,7 @@
     });
 
     panelEls.showAllBtn.addEventListener("click", async () => {
+      clearPeekOverlay();
       await showAllHidden();
       renderFloatingPanel();
     });
@@ -3192,6 +3932,10 @@
     const autoAndBlocked = autoCount + blockedRedirectsCount;
     const total = restorable + blockedRedirectsCount;
 
+    panelEls.metricManual.textContent = String(manualRules.length);
+    panelEls.metricAuto.textContent = String(autoCount);
+    panelEls.metricBlocked.textContent = String(blockedRedirectsCount);
+
     const setPill = (el, n) => {
       el.hidden = n <= 0;
       if (n > 0) el.textContent = String(n);
@@ -3205,12 +3949,15 @@
     panelEls.statusPill.classList.remove("is-active", "is-paused");
     if (!settings.autoHideEnabled) {
       panelEls.statusText.textContent = "Off";
+      panelEls.statusPill.title = "Click to enable Auto-Hide Shield";
     } else if (settings.disabledAutoHideSites[HOSTNAME]) {
       panelEls.statusPill.classList.add("is-paused");
       panelEls.statusText.textContent = "Paused";
+      panelEls.statusPill.title = `Click to resume Auto-Hide on ${HOSTNAME}`;
     } else {
       panelEls.statusPill.classList.add("is-active");
       panelEls.statusText.textContent = "Active";
+      panelEls.statusPill.title = `Click to pause Auto-Hide on ${HOSTNAME}`;
     }
 
     panelEls.pickerBtn.classList.toggle("is-active", pickerActive);
@@ -3230,6 +3977,7 @@
     panelEls.catRedirects.checked = settings.categories.redirects;
 
     panelEls.listCount.textContent = String(total);
+    panelEls.peekHint.hidden = manualRules.length === 0;
     if (total === 0) {
       panelEls.emptyState.hidden = false;
       panelEls.hiddenGroups.hidden = true;
@@ -3250,8 +3998,11 @@
         const row = document.createElement("div");
         row.className = "hidden-item";
 
+        const dot = document.createElement("span");
+        dot.className = "hidden-item-dot is-auto";
+
         const info = document.createElement("div");
-        info.style.minWidth = "0";
+        info.className = "hidden-item-info";
         const label = document.createElement("div");
         label.className = "hidden-item-label";
         label.textContent = `Auto-hidden items (${autoCount})`;
@@ -3280,17 +4031,22 @@
           setTimeout(renderFloatingPanel, 140);
         });
 
-        row.append(info, btn);
+        row.append(dot, info, btn);
         panelEls.autoList.appendChild(row);
       }
 
       if (blockedRedirectsCount > 0) {
         const row = document.createElement("div");
         row.className = "hidden-item";
+        const dot = document.createElement("span");
+        dot.className = "hidden-item-dot is-redirect";
+        const info = document.createElement("div");
+        info.className = "hidden-item-info";
         const label = document.createElement("div");
         label.className = "hidden-item-label";
         label.textContent = `Blocked ad redirects (${blockedRedirectsCount})`;
-        row.appendChild(label);
+        info.appendChild(label);
+        row.append(dot, info);
         panelEls.autoList.appendChild(row);
       }
     } else {
@@ -3304,25 +4060,47 @@
 
       for (const rule of manualRules) {
         const row = document.createElement("div");
-        row.className = "hidden-item";
+        row.className = "hidden-item is-peekable";
+
+        const dot = document.createElement("span");
+        dot.className = "hidden-item-dot";
+
+        const info = document.createElement("div");
+        info.className = "hidden-item-info";
 
         const label = document.createElement("div");
         label.className = "hidden-item-label";
         label.textContent = rule.label || rule.selector;
         label.title = rule.selector;
 
+        const sel = document.createElement("div");
+        sel.className = "hidden-item-sub is-selector";
+        sel.textContent = rule.selector;
+        sel.title = rule.selector;
+
+        info.append(label, sel);
+
+        const startPeek = () => showPeekOverlay(rule.selector);
+        const stopPeek = () => clearPeekOverlay();
+        row.addEventListener("mouseenter", startPeek);
+        row.addEventListener("mouseleave", stopPeek);
+
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "restore-btn";
-        btn.textContent = "×";
+        btn.textContent = "Restore";
         btn.title = "Restore this item";
+        btn.setAttribute("aria-label", `Restore ${rule.label || rule.selector}`);
+        btn.addEventListener("focus", startPeek);
+        btn.addEventListener("blur", stopPeek);
         btn.addEventListener("click", async () => {
           row.classList.add("is-removing");
+          clearPeekOverlay();
           await removeRuleBySelector(rule.selector);
           setTimeout(renderFloatingPanel, 140);
         });
 
-        row.append(label, btn);
+        row.append(dot, info, btn);
         panelEls.manualList.appendChild(row);
       }
     } else {
@@ -3352,6 +4130,7 @@
 
   function closeFloatingPanel() {
     if (!panelOpen) return;
+    clearPeekOverlay();
     panelOpen = false;
     window.removeEventListener("keydown", onPanelKeyDown, true);
     if (panelEls && panelEls.panel) {
