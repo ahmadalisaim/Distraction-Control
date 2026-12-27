@@ -12,6 +12,10 @@
     onMouseMove: null,
     onClick: null,
     onKeyDown: null,
+    lastContextTarget: null,
+    lastContextX: 0,
+    lastContextY: 0,
+    lastContextTime: 0,
   });
 
   function isPickerActive() {
@@ -55,6 +59,16 @@
   ];
 
   function handlePointerEvent(e) {
+    if (e.type === "contextmenu" && !isPickerActive()) {
+      const path = e.composedPath ? e.composedPath() : [];
+      const rawTarget = path.length > 0 ? path[0] : e.target;
+      state.lastContextTarget = rawTarget || null;
+      state.lastContextX = typeof e.clientX === "number" ? e.clientX : 0;
+      state.lastContextY = typeof e.clientY === "number" ? e.clientY : 0;
+      state.lastContextTime = Date.now();
+      return;
+    }
+
     if (!isPickerActive()) return;
     if (isOwnUiEvent(e)) return;
 

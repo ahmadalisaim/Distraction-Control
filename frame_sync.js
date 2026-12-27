@@ -8,13 +8,17 @@
   if (window.__dcFrameSyncInstalled) return;
   window.__dcFrameSyncInstalled = true;
 
+  const IS_TOP_FRAME = window.top === window;
+  const MANUAL_HOSTNAME = location.hostname || "local";
   let topHostname = location.hostname || "";
   let cachedSettings = null;
+  let cachedManualRules = [];
   let overlayObserver = null;
   let replayingClick = false;
 
   const OWN_ROOT_IDS = new Set(["dc-extension-root", "dc-panel-root"]);
   const COSMETIC_STYLE_ID = "dc-cosmetic-shield-style";
+  const MANUAL_STYLE_ID = "dc-manual-hide-style";
 
   // Brave-style instant CSS cosmetic rules injected into EVERY frame before layout/clicks.
   const COSMETIC_SHIELD_CSS = `
@@ -267,6 +271,41 @@
     window.addEventListener(evt, onCapturePointerOrClick, { capture: true, passive: false });
   }
 
+  function applyManualHideStyleEarly(rules) {
+    if (!IS_TOP_FRAME) return;
+    const parent = document.head || document.documentElement;
+    if (!parent) return;
+
+    const existing = document.getElementById(MANUAL_STYLE_ID);
+    const validSelectors = [];
+    if (Array.isArray(rules)) {
+      for (const rule of rules) {
+        if (!rule || !rule.selector) continue;
+        try {
+          document.querySelector(rule.selector);
+          validSelectors.push(rule.selector);
+        } catch {
+          // Skip invalid selector safely.
+        }
+      }
+    }
+
+    if (validSelectors.length === 0) {
+      if (existing) existing.remove();
+      return;
+    }
+
+    const css = `${validSelectors.join(",\n")} {\n  display: none !important;\n}`;
+    if (existing) {
+      if (existing.textContent !== css) existing.textContent = css;
+    } else {
+      const style = document.createElement("style");
+      style.id = MANUAL_STYLE_ID;
+      style.textContent = css;
+      parent.appendChild(style);
+    }
+  }
+
   function applyAttr() {
     const root = document.documentElement;
     if (!root) return;
@@ -274,6 +313,10 @@
       root.setAttribute("data-dc-block-redirects", "1");
     } else {
       root.removeAttribute("data-dc-block-redirects");
+    }
+
+    if (IS_TOP_FRAME) {
+      applyManualHideStyleEarly(cachedManualRules);
     }
 
     const neutralize = isOverlayNeutralizationEnabled();
@@ -286,13 +329,21 @@
 
   async function refresh() {
     try {
-      const data = await chrome.storage.local.get(["settings"]);
+      const keys = IS_TOP_FRAME ? ["settings", "siteRules"] : ["settings"];
+      const data = await chrome.storage.local.get(keys);
       cachedSettings = data && data.settings ? data.settings : null;
+      if (IS_TOP_FRAME) {
+        const allRules = data && data.siteRules && typeof data.siteRules === "object" ? data.siteRules : {};
+        cachedManualRules = Array.isArray(allRules[MANUAL_HOSTNAME]) ? allRules[MANUAL_HOSTNAME] : [];
+        // Inject manual CSS immediately before any async message round-trip.
+        applyManualHideStyleEarly(cachedManualRules);
+      }
     } catch {
       cachedSettings = null;
+      cachedManualRules = [];
     }
 
-    if (window.top !== window) {
+    if (!IS_TOP_FRAME) {
       try {
         const res = await chrome.runtime.sendMessage({ type: "GET_TOP_HOST" });
         if (res && res.hostname) {
@@ -307,7 +358,7 @@
   }
 
   // Forward redirect-blocked events from subframes so the top-frame badge/panel updates.
-  if (window.top !== window) {
+  if (!IS_TOP_FRAME) {
     window.addEventListener("dc-redirect-blocked", (e) => {
       try {
         chrome.runtime
@@ -323,9 +374,17 @@
   }
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== "local" || !changes.settings) return;
-    cachedSettings = changes.settings.newValue || null;
-    applyAttr();
+    if (areaName !== "local") return;
+    if (IS_TOP_FRAME && changes.siteRules) {
+      const allRules =
+        changes.siteRules.newValue && typeof changes.siteRules.newValue === "object" ? changes.siteRules.newValue : {};
+      cachedManualRules = Array.isArray(allRules[MANUAL_HOSTNAME]) ? allRules[MANUAL_HOSTNAME] : [];
+      applyManualHideStyleEarly(cachedManualRules);
+    }
+    if (changes.settings) {
+      cachedSettings = changes.settings.newValue || null;
+      applyAttr();
+    }
   });
 
   if (!document.documentElement) {

@@ -32,10 +32,15 @@
   let hoveredEl = null;
   let lockedEl = null;
   const undoStack = []; // { selector, label, createdAt }
+  let lastContextTarget = null;
+  let lastContextX = 0;
+  let lastContextY = 0;
 
   let shadowHost = null;
   let shadowRoot = null;
   let ui = null;
+  let toastTimer = null;
+  let toastVisible = false;
 
   let mutationObserver = null;
   let autoHideTimer = null;
@@ -238,7 +243,13 @@
     if (tag === "html" || tag === "body" || tag === "head" || tag === "script" || tag === "style") {
       return true;
     }
+    if (el.id === SHADOW_HOST_ID || el.id === PANEL_HOST_ID) {
+      return true;
+    }
     if (shadowHost && (el === shadowHost || shadowHost.contains(el))) {
+      return true;
+    }
+    if (panelHost && (el === panelHost || panelHost.contains(el))) {
       return true;
     }
     return false;
@@ -654,6 +665,65 @@
       .dc-done-btn:hover {
         background: #2392FF;
       }
+
+      .dc-toast {
+        position: fixed;
+        bottom: 20px;
+        left: 50%;
+        transform: translate(-50%, 10px);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 10px 8px 14px;
+        background: rgba(22, 22, 26, 0.9);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 999px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+        color: #FFFFFF;
+        pointer-events: none;
+        opacity: 0;
+        visibility: hidden;
+        max-width: min(420px, calc(100vw - 28px));
+        transition: opacity 160ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1), visibility 160ms ease;
+      }
+
+      .dc-toast.is-visible {
+        opacity: 1;
+        visibility: visible;
+        pointer-events: auto;
+        transform: translate(-50%, 0);
+      }
+
+      .dc-toast-text {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: rgba(255, 255, 255, 0.94);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .dc-toast-undo {
+        appearance: none;
+        border: none;
+        background: #0A84FF;
+        color: #FFFFFF;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 5px 12px;
+        border-radius: 999px;
+        cursor: pointer;
+        flex-shrink: 0;
+        line-height: 1.1;
+        transition: background 120ms ease;
+      }
+
+      .dc-toast-undo:hover {
+        background: #2392FF;
+      }
     `;
 
     const layer = document.createElement("div");
@@ -728,7 +798,26 @@
     doneBtn.textContent = "Done";
 
     toolbar.append(dot, status, parentBtn, undoBtn, dockBtn, doneBtn);
-    layer.append(shield, animCanvas, highlight, confirmPill, toolbar);
+
+    const toast = document.createElement("div");
+    toast.className = "dc-toast";
+    toast.setAttribute("role", "status");
+    toast.setAttribute("aria-live", "polite");
+
+    const toastDot = document.createElement("span");
+    toastDot.className = "dc-dot";
+
+    const toastText = document.createElement("span");
+    toastText.className = "dc-toast-text";
+
+    const toastUndoBtn = document.createElement("button");
+    toastUndoBtn.type = "button";
+    toastUndoBtn.className = "dc-toast-undo";
+    toastUndoBtn.textContent = "Undo";
+
+    toast.append(toastDot, toastText, toastUndoBtn);
+
+    layer.append(shield, animCanvas, highlight, confirmPill, toolbar, toast);
     shadowRoot.append(style, layer);
     document.documentElement.appendChild(shadowHost);
 
@@ -791,6 +880,13 @@
       undoLastHide();
     });
 
+    toastUndoBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      hideUndoToast();
+      undoLastHide();
+    });
+
     dockBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -818,11 +914,14 @@
       undoBtn,
       dockBtn,
       doneBtn,
+      toast,
+      toastText,
+      toastUndoBtn,
     };
   }
 
   function removeShadowUI() {
-    if (shadowHost && activeParticles.length === 0) {
+    if (shadowHost && activeParticles.length === 0 && !toastVisible) {
       shadowHost.remove();
       shadowHost = null;
       shadowRoot = null;
@@ -1017,12 +1116,140 @@
   // Hiding / Undo / Restore actions
   // ---------------------------------------------------------------------------
 
-  async function confirmHideElement(el) {
-    if (!el || isForbiddenTarget(el)) return;
+  function hideUndoToast() {
+    if (toastTimer !== null) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    toastVisible = false;
+    if (ui && ui.toast) {
+      ui.toast.classList.remove("is-visible");
+    }
+    if (!pickerActive && activeParticles.length === 0) {
+      setTimeout(() => {
+        if (!pickerActive && !toastVisible && activeParticles.length === 0) {
+          removeShadowUI();
+        }
+      }, 200);
+    }
+  }
+
+  function showUndoToast(label) {
+    ensureShadowUI();
+    if (!ui || !ui.toast) return;
+    if (toastTimer !== null) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    toastVisible = true;
+    ui.toastText.textContent = `Hidden ${label || "element"}`;
+    requestAnimationFrame(() => {
+      if (ui && ui.toast && toastVisible) {
+        ui.toast.classList.add("is-visible");
+      }
+    });
+    toastTimer = setTimeout(() => {
+      hideUndoToast();
+    }, 4500);
+  }
+
+  function normalizeElementNode(node) {
+    if (!node) return null;
+    if (node.nodeType === Node.ELEMENT_NODE) return node;
+    return node.parentElement || null;
+  }
+
+  function findIframeByUrl(frameUrl) {
+    if (!frameUrl) return null;
+    const iframes = document.querySelectorAll("iframe");
+    for (const iframe of iframes) {
+      if (isForbiddenTarget(iframe)) continue;
+      const rawSrc = iframe.getAttribute("src") || iframe.src || "";
+      if (!rawSrc) continue;
+      try {
+        const resolved = new URL(rawSrc, location.href).href;
+        if (resolved === frameUrl || rawSrc === frameUrl) {
+          return iframe;
+        }
+      } catch {
+        if (rawSrc === frameUrl) return iframe;
+      }
+    }
+    return null;
+  }
+
+  function resolveContextMenuTarget(message) {
+    const frameId = message && typeof message.frameId === "number" ? message.frameId : 0;
+    if (frameId > 0) {
+      const iframe = findIframeByUrl(message.frameUrl || "");
+      if (iframe && iframe.isConnected && !isForbiddenTarget(iframe)) {
+        return iframe;
+      }
+    }
+
+    const guard = window.__dcPickerGuard;
+    let candidate = null;
+    let cx = lastContextX;
+    let cy = lastContextY;
+
+    if (lastContextTarget) {
+      candidate = normalizeElementNode(lastContextTarget);
+    } else if (guard && guard.lastContextTarget) {
+      candidate = normalizeElementNode(guard.lastContextTarget);
+      cx = guard.lastContextX || 0;
+      cy = guard.lastContextY || 0;
+    }
+
+    if (candidate && candidate.isConnected && !isForbiddenTarget(candidate)) {
+      return candidate;
+    }
+
+    if (cx > 0 || cy > 0) {
+      const atPoint = normalizeElementNode(document.elementFromPoint(cx, cy));
+      if (atPoint && atPoint.isConnected && !isForbiddenTarget(atPoint)) {
+        return atPoint;
+      }
+    }
+
+    const srcUrl = message && message.srcUrl ? message.srcUrl : "";
+    if (srcUrl) {
+      const mediaNodes = document.querySelectorAll("img[src], video[src], audio[src], iframe[src]");
+      for (const el of mediaNodes) {
+        if (isForbiddenTarget(el)) continue;
+        try {
+          if (new URL(el.getAttribute("src") || el.src, location.href).href === srcUrl) {
+            return el;
+          }
+        } catch {
+          // Ignore invalid URL.
+        }
+      }
+    }
+
+    const linkUrl = message && message.linkUrl ? message.linkUrl : "";
+    if (linkUrl) {
+      const links = document.querySelectorAll("a[href]");
+      for (const el of links) {
+        if (isForbiddenTarget(el)) continue;
+        try {
+          if (new URL(el.getAttribute("href") || el.href, location.href).href === linkUrl) {
+            return el;
+          }
+        } catch {
+          // Ignore invalid URL.
+        }
+      }
+    }
+
+    return null;
+  }
+
+  async function confirmHideElement(el, options = {}) {
+    if (!el || isForbiddenTarget(el)) return null;
 
     const rect = el.getBoundingClientRect();
     const selector = generateSelector(el);
-    if (!selector) return;
+    if (!selector) return null;
 
     const label = getElementLabel(el);
     const createdAt = Date.now();
@@ -1049,7 +1276,12 @@
     maybeUnlockScroll();
     updateToolbarState();
     notifyBadge();
+    if (panelOpen) renderFloatingPanel();
+    if (options.showToast && !pickerActive) {
+      showUndoToast(label);
+    }
     await saveManualRules();
+    return { selector, label };
   }
 
   async function undoLastHide() {
@@ -1062,6 +1294,7 @@
     }
     updateToolbarState();
     notifyBadge();
+    if (panelOpen) renderFloatingPanel();
     await saveManualRules();
   }
 
@@ -1232,6 +1465,7 @@
 
   function startPicker() {
     if (pickerActive) return;
+    hideUndoToast();
     pickerActive = true;
     hoveredEl = null;
     lockedEl = null;
@@ -1860,8 +2094,43 @@
       return false;
     }
 
+    if (message.type === "HIDE_CONTEXT_TARGET") {
+      const target = resolveContextMenuTarget(message);
+      lastContextTarget = null;
+      if (window.__dcPickerGuard) {
+        window.__dcPickerGuard.lastContextTarget = null;
+      }
+      if (!target) {
+        sendResponse({ ok: false, reason: "no-target" });
+        return false;
+      }
+      confirmHideElement(target, { showToast: !pickerActive })
+        .then((result) => {
+          if (result) {
+            sendResponse({ ok: true, selector: result.selector, label: result.label });
+          } else {
+            sendResponse({ ok: false, reason: "unhideable" });
+          }
+        })
+        .catch(() => sendResponse({ ok: false, reason: "error" }));
+      return true;
+    }
+
     return false;
   });
+
+  window.addEventListener(
+    "contextmenu",
+    (e) => {
+      if (pickerActive) return;
+      const path = e.composedPath ? e.composedPath() : [];
+      const rawTarget = path.length > 0 ? path[0] : e.target;
+      lastContextTarget = rawTarget || null;
+      lastContextX = typeof e.clientX === "number" ? e.clientX : 0;
+      lastContextY = typeof e.clientY === "number" ? e.clientY : 0;
+    },
+    { capture: true, passive: true }
+  );
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local") return;

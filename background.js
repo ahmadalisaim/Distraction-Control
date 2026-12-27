@@ -2,6 +2,29 @@
 
 const BADGE_COLOR = "#0A84FF";
 const AD_RULESET_ID = "ad_rules";
+const CONTEXT_MENU_HIDE_ID = "dc-hide-element";
+
+function setupContextMenus() {
+  if (!chrome.contextMenus || !chrome.contextMenus.create) return;
+  try {
+    chrome.contextMenus.removeAll(() => {
+      void chrome.runtime.lastError;
+      chrome.contextMenus.create(
+        {
+          id: CONTEXT_MENU_HIDE_ID,
+          title: "Hide this element",
+          contexts: ["all"],
+          documentUrlPatterns: ["http://*/*", "https://*/*"],
+        },
+        () => {
+          void chrome.runtime.lastError;
+        }
+      );
+    });
+  } catch {
+    // Ignore context menu registration errors.
+  }
+}
 
 async function syncAdRuleset() {
   if (!chrome.declarativeNetRequest || !chrome.declarativeNetRequest.updateEnabledRulesets) {
@@ -21,10 +44,12 @@ async function syncAdRuleset() {
 
 chrome.runtime.onInstalled.addListener(() => {
   syncAdRuleset();
+  setupContextMenus();
 });
 
 chrome.runtime.onStartup.addListener(() => {
   syncAdRuleset();
+  setupContextMenus();
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -125,6 +150,32 @@ chrome.commands.onCommand.addListener(async (command) => {
     // Tab closed or restricted.
   }
 });
+
+if (chrome.contextMenus && chrome.contextMenus.onClicked) {
+  chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+    if (!info || info.menuItemId !== CONTEXT_MENU_HIDE_ID) return;
+    if (!tab || !tab.id || !isInjectableUrl(tab.url)) return;
+
+    try {
+      const ready = await ensureContentScript(tab.id);
+      if (!ready) return;
+
+      await chrome.tabs.sendMessage(
+        tab.id,
+        {
+          type: "HIDE_CONTEXT_TARGET",
+          frameId: typeof info.frameId === "number" ? info.frameId : 0,
+          frameUrl: info.frameUrl || "",
+          srcUrl: info.srcUrl || "",
+          linkUrl: info.linkUrl || "",
+        },
+        { frameId: 0 }
+      );
+    } catch {
+      // Tab closed or restricted.
+    }
+  });
+}
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || !message.type) return false;
